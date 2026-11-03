@@ -21,7 +21,8 @@ def path_type(value: str) -> str:
 
 
 def dir_type(value: str) -> str:
-    return os.path.dirname(path_type(value))
+    resolved = value if os.path.isabs(value) else path_type(value)
+    return resolved if os.path.isdir(resolved) else os.path.dirname(resolved)
 
 
 def symlink_dir_type(value: str) -> str:
@@ -78,6 +79,11 @@ def _add_args(parser: argparse.ArgumentParser):
 _KNOWN_FLAGS = {
     "abi": lambda p: p.add_argument(
         "--abi", help="ABI to run the tests as", required=True
+    ),
+    "angle_traces_dir": lambda p: p.add_argument(
+        "--angle_traces_dir",
+        type=dir_type,
+        help="Path to the extracted ANGLE traces archive with prebuilts/ and golden/",
     ),
     "avd_ini": lambda p: p.add_argument(
         "--avd_ini",

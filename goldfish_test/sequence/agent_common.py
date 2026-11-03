@@ -110,9 +110,7 @@ def avd_ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
     # Split only on commas followed by key=value so comma-separated values like
     # hw.sensor.posture_list=1, 2, 3 stay intact.
     ret.avd.avd_config_ini.extend(
-        e
-        for e in re.split(r",(?=[A-Za-z0-9_.]+\s*=)", ",".join(ns.avd_ini or []))
-        if e
+        e for e in re.split(r",(?=[A-Za-z0-9_.]+\s*=)", ",".join(ns.avd_ini or [])) if e
     )
     return ret
 
@@ -127,6 +125,7 @@ def crash_report() -> test_sequencer_pb2.AgentConfig:
             ),
         ],
     )
+
 
 def cts(ns: argparse.Namespace, args: list[str]) -> test_sequencer_pb2.AgentConfig:
     ac = _tradefed(ns)
@@ -238,6 +237,13 @@ def ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
                     f"{ui_mod}:set-option:display_dir:{ns.display_dir}",
                 ]
             )
+    if ns.angle_traces_dir:
+        ac.tradefed.args.extend(
+            [
+                "--module-arg",
+                f"AngleTracesTest:set-option:angle_traces_dir:{ns.angle_traces_dir}",
+            ]
+        )
     if ns.tradefed_args:
         ac.tradefed.args.extend(ns.tradefed_args.split(","))
     ac.tradefed.args.append("--test-arg")

@@ -23,6 +23,7 @@ ALL_MODULES = [
     "AdbEmuSnapshotTest",
     "AdbPushPullTest",
     "AdbScreenCapTest",
+    "AngleTracesTest",
     "AudioTest",
     "AvdTest",
     "BatteryTest",
@@ -84,6 +85,8 @@ EXCLUSIONS = {
         "SnapshotVersionTest": [],
     },
     Kind.EMU_NOW: {
+        # The golden images were captured on emu-next with -gpu lavapipe.
+        "AngleTracesTest": [],
         # Exercises the v2 AudioService, which only emu-next implements.
         "AudioTest": [],
         # Needs an X display to run the Electron UI, which CI bots lack.

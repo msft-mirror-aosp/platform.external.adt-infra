@@ -31,6 +31,7 @@ pkg_files(
     testonly = True,
     srcs = [
         "//ets/foldable:pkg",
+        "//ets/java/com/android/tools/e2etests/angletraces:pkg",
         "//ets/java/com/android/tools/e2etests/audio:pkg",
         "//ets/java/com/android/tools/e2etests/avd:pkg",
         "//ets/java/com/android/tools/e2etests/battery:pkg",
@@ -102,15 +103,26 @@ ets_plan(
     plan = "ets",
 )
 
+# AngleTracesTest only runs in Linux presubmits (the prebuilt APK is x86_64 and
+# the golden images were captured on Linux with -gpu lavapipe).
+_PRESUBMIT_ARGS = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [
+        "--tradefed_args=--exclude-filter,AngleTracesTest",
+    ],
+})
+
 # Runs the presubmit ETS plan.
 ets_plan(
     name = "presubmit",
+    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
 )
 
 # Runs the presubmit ETS plan in exclusive mode for less contention.
 ets_plan(
     name = "exclusive_presubmit",
+    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
     tags = ["exclusive"],
 )

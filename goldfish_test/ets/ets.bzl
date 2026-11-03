@@ -216,14 +216,11 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         "vulkan_samples",
         "vulkancapsviewer",
     ]
-    plan_args = args + [
-        "--ets_plan",
-        plan,
-    ]
+    vulkan_args = []
     vulkan_data = []
     for app in vulkan_apps:
         flag_name = app.replace("-", "_") + "_extract_dir"
-        plan_args.extend([
+        vulkan_args.extend([
             "--" + flag_name,
             "$(rlocationpath @" + app + "//:BUILD.bazel)",
         ])
@@ -231,7 +228,23 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
             "@" + app + "//:BUILD.bazel",
             "@" + app + "//:all_files",
         ])
-    plan_data = data + vulkan_data
+    plan_args = [
+        "--ets_plan",
+        plan,
+    ] + vulkan_args + select({
+        "@platforms//os:linux": [
+            "--angle_traces_dir",
+            "$(rlocationpath @angle_traces//:BUILD.bazel)",
+        ],
+        "@platforms//os:macos": [],
+    }) + args
+    plan_data = data + vulkan_data + select({
+        "@platforms//os:linux": [
+            "@angle_traces//:BUILD.bazel",
+            "@angle_traces//:all_files",
+        ],
+        "@platforms//os:macos": [],
+    })
     ets_boot_emulator(
         name = name,
         args = plan_args,

@@ -1,0 +1,29 @@
+load("//ets:ets.bzl", "ets_host_test", "ets_pkg", "ets_plan")
+
+ets_pkg(
+    name = "pkg",
+    srcs = [":angle_traces_test_config"],
+)
+
+ets_host_test(
+    name = "angle_traces_test",
+    srcs = ["AngleTracesTest.kt"],
+    class_name = "com.android.tools.e2etests.angletraces.AngleTracesTest",
+    description = "Host test replaying ANGLE restricted traces and fuzzy comparing their screenshots with golden images",
+    deps = [
+        "//testlib/java/com/android/tools/testlib/image:fuzzy_image_comparator",
+        "@tradefed//:tradefed_jars",
+    ],
+)
+
+# Boots an emulator and runs only AngleTracesTest using the external @angle_traces archive:
+#   bazel test @goldfish_test//ets/java/com/android/tools/e2etests/angletraces:angle_traces
+# :external_angle_traces runs it on an already running emulator instead.
+ets_plan(
+    name = "angle_traces",
+    args = [
+        "--tradefed_args=--include-filter,AngleTracesTest",
+    ],
+    generate_api_targets = False,
+    plan = "ets",
+)
