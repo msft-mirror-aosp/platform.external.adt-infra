@@ -6,7 +6,26 @@ ets_pkg(
     srcs = [
         ":adb_emu_snapshot_test_config",
         ":named_snapshot_test_config",
+        ":snapshot_rotation_test_config",
         ":snapshot_version_test_config",
+    ],
+)
+
+ets_host_test(
+    name = "snapshot_rotation_test",
+    srcs = ["SnapshotRotationTest.kt"],
+    class_name = "com.android.tools.e2etests.snapshot.SnapshotRotationTest",
+    description = "End-to-end host test verifying display rotation and screenshot aspect ratio across snapshot save/load and warm boot",
+    deps = [
+        "//deps/proto:aemu_java_grpc",
+        "//deps/proto:aemu_java_proto",
+        "//ets/java/com/android/tools/e2etests/grpc:host_grpc_lib",
+        "//testlib/java/com/android/tools/testlib/emu:discovery",
+        "@grpc-java//api",
+        "@grpc-java//stub",
+        "@maven//:junit_junit",
+        "@protobuf//:protobuf_java",
+        "@tradefed//:tradefed_jars",
     ],
 )
 
@@ -121,6 +140,25 @@ ets_plan(
         "--skip_snapshot_relaunch",
         "--emulator_args=-no-snapshot",
         "--tradefed_args=--include-filter,NamedSnapshotTest,--include-filter,AdbEmuSnapshotTest,--module-arg,NamedSnapshotTest:set-option:snapshots_disabled:true",
+    ],
+    plan = "ets",
+)
+
+# Rotates a tablet display 90 degrees, verifies runtime snapshot save/load and warm-boot relaunch
+# preserve consistent screenshot rotation and swapped dimensions (b/476026968).
+ets_plan(
+    name = "snapshot_rotation",
+    args = [
+        "--avd_ini",
+        "hw.lcd.width=2560,hw.lcd.height=1600,hw.lcd.density=320,hw.initialOrientation=landscape",
+        "--display_dir",
+        "$(rlocationpath @local//tools/emulator/testlib/display:ffmpeg_files)",
+        "--snapshot_relaunch_rounds",
+        "1",
+        "--tradefed_args=-m,SnapshotRotationTest",
+    ],
+    data = [
+        "@local//tools/emulator/testlib/display:ffmpeg_files",
     ],
     plan = "ets",
 )

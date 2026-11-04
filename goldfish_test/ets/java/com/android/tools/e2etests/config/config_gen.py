@@ -44,6 +44,7 @@ ALL_MODULES = [
     "SensorTest",
     "SmsTest",
     "SnapshotTest",
+    "SnapshotRotationTest",
     "SnapshotUiTest",
     "SnapshotVersionTest",
     "TelnetTest",
@@ -76,6 +77,7 @@ EXCLUSIONS = {
         # Dedicated multi-launch snapshot sequences under //ets/snapshot.
         "AdbEmuSnapshotTest": [],
         "NamedSnapshotTest": [],
+        "SnapshotRotationTest": [],
         "SnapshotVersionTest": [],
     },
     Kind.EMU_NOW: {
@@ -91,6 +93,7 @@ EXCLUSIONS = {
         # Dedicated multi-launch snapshot sequences under //ets/snapshot.
         "AdbEmuSnapshotTest": [],
         "NamedSnapshotTest": [],
+        "SnapshotRotationTest": [],
         "SnapshotVersionTest": [],
         # These tests experience timeouts.
         "CallTest": [

@@ -36,6 +36,7 @@ java_binary(
         "//ets/foldable:foldable_display_test",
         "//ets/snapshot:adb_emu_snapshot_test",
         "//ets/snapshot:named_snapshot_test",
+        "//ets/snapshot:snapshot_rotation_test",
         "//ets/snapshot:snapshot_version_test",
         "//ets/ui:device_hub_ui_test",
         "//ets/ui:maps_ui_test",
