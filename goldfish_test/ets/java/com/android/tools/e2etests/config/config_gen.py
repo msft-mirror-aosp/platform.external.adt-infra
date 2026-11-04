@@ -20,6 +20,7 @@ class Kind(enum.Enum):
 
 
 ALL_MODULES = [
+    "AccessibilityTest",
     "AdbEmuSnapshotTest",
     "AdbPushPullTest",
     "AdbScreenCapTest",
@@ -63,6 +64,7 @@ EXCLUSIONS = {
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
         # Not yet implemented on emu-next.
+        "AccessibilityTest": [],
         "AvdTest": [],
         "CallTest": [],
         # Failing on emu-next.
