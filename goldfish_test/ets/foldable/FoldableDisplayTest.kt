@@ -5,82 +5,70 @@ import com.android.emulator.control.Image
 import com.android.emulator.control.ImageFormat
 import com.android.emulator.control.ParameterValue
 import com.android.emulator.control.PhysicalModelValue
+import com.android.emulator.v2.CreateSnapshotRequest
+import com.android.emulator.v2.DeleteSnapshotRequest
+import com.android.emulator.v2.HypervisorServiceGrpc
+import com.android.emulator.v2.RestoreSnapshotRequest
 import com.android.tools.e2etests.grpc.getHostGrpcChannel
+import com.android.tools.e2etests.ui.UiTestBase
 import com.android.tools.testlib.emu.findEmulator
-import com.android.tradefed.config.Option
 import com.android.tradefed.log.LogUtil.CLog
 import com.android.tradefed.result.ByteArrayInputStreamSource
 import com.android.tradefed.result.LogDataType
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner
-import com.android.tradefed.testtype.DeviceJUnit4ClassRunner.TestLogData
-import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test
 import io.grpc.Grpc
 import io.grpc.InsecureChannelCredentials
 import io.grpc.ManagedChannel
-import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.sqrt
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 private const val UNFOLDED_ANGLE = 180f
-private const val FOLDED_ANGLE = 15f
+private const val HALF_OPEN_ANGLE = 90f
+private const val FOLDED_ANGLE = 0f
 private const val ANGLE_TOLERANCE = 1.0f
 private const val FOLDED_WIDTH = 1080
 private const val UNFOLDED_MIN_WIDTH = 1800
-private const val VIDEO_CANVAS_WIDTH = 1038
-private const val VIDEO_CANVAS_HEIGHT = 1182
+private const val FOLDED_SNAPSHOT_ID = "foldable_closed_snap"
+private const val SNAPSHOT_DEADLINE_SEC = 180L
 
 /**
- * End-to-end host test for embedded foldable emulator display rendering (`-qt-hide-window`).
+ * End-to-end host test for foldable emulator display rendering driven via the Android Device Hub UI
+ * with host-side screen recording (`foldable_display_video` `.mp4`) enabled.
  *
- * Verifies that host gRPC screenshots (`PNG` and `RGBA8888`) and guest screenshots render
- * properly across:
- * 1. Unfolded inner display (`hinge_angle0 = 180°`).
- * 2. Folding to the outer display (`hinge_angle0 = 15°`), ensuring the outer display does not
- *    inherit the powered-off inner display's zero color transform (b/571840024).
- * 3. Repeated unfold (`180°`) and re-fold (`15°`) transitions.
- * 4. Display power off (`KEYCODE_SLEEP`) and power on (`KEYCODE_WAKEUP`) while folded (`15°`),
- *    ensuring HWC display 1 maps to host display 6 in `rcSetDisplayPowerMode` /
- *    `rcGetDisplayPowerMode` and 4-byte `RGBA8888` (`GL_RGBA`) screenshots apply the power-off
- *    color transform across the full frame without stride corruption (b/571840024).
- * 5. Unfolding back to the inner display (`180°`) after the folded power cycle.
+ * Verifies that the Android Device Hub display stream (`<canvas>` / `<video>`), host gRPC
+ * screenshots (`PNG` and `RGBA8888`), touch input, and guest screenshots work properly across:
+ * 1. Unfolded inner display (`Open`, `hinge_angle0 = 180°`).
+ * 2. Folding to the outer display via the Android Device Hub `Fold/Unfold -> Closed` menu
+ *    (`hinge_angle0 = 0°`), verifying outer-display rendering (`1080x2364`, b/571840024), folded
+ *    touch delivery through the Device Hub UI, and snapshot save.
+ * 3. Transitioning to `Half-Open` (`90°`) and `Open` (`180°`), then restoring the folded snapshot
+ *    (or re-selecting `Closed` when snapshots are disabled) through the Android Device Hub UI.
+ * 4. Display power off (`KEYCODE_SLEEP`) and power on (`KEYCODE_WAKEUP`) while folded (`Closed`),
+ *    verifying that `PNG` and 4-byte `RGBA8888` screenshots turn completely black with opaque alpha
+ *    (`255`) and recover cleanly when woken back up (b/571840024).
+ * 5. Unfolding back to the inner display (`Open`, `180°`) via the Android Device Hub UI after the
+ *    folded power cycle.
  */
 @RunWith(DeviceJUnit4ClassRunner::class)
-class FoldableDisplayTest : BaseHostJUnit4Test() {
-  @get:Rule val mLogs = TestLogData()
-
-  @Option(
-    name = "display_dir",
-    description = "Directory containing ffmpeg for recording a full-test MP4 video",
-  )
-  private var mDisplayDir: String = ""
-
-  private val TAG: String = javaClass.simpleName
-  private val logPrefix: String = "foldable_display"
+class FoldableDisplayTest : UiTestBase() {
+  override val logPrefix: String = "foldable_display"
   private var mChannel: ManagedChannel? = null
-  private var mFfmpeg: Process? = null
-  private var mVideoFile: File? = null
-  private var mFfmpegLog: File? = null
-  private var mVideoEncoder: String? = null
-  @Volatile private var mVideoRunning: Boolean = false
-  private var mVideoThread: Thread? = null
 
   @Before
-  fun setUp() {
+  fun setUpFoldable() {
     mChannel = openGrpcChannel(getDevice().getSerialNumber())
-    startVideoRecording()
     clearCrashLog()
     // Disable Always-On Display so KEYCODE_SLEEP transitions display power mode to OFF (0).
     shell("settings put secure doze_always_on 0")
@@ -97,13 +85,20 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
   }
 
   @After
-  fun tearDown() {
+  fun tearDownFoldable() {
+    if (mChannel != null) {
+      runCatching {
+        hypervisorStub()
+          .deleteSnapshot(
+            DeleteSnapshotRequest.newBuilder().setSnapshotId(FOLDED_SNAPSHOT_ID).build()
+          )
+      }
+      runCatching { setHingeAngle(UNFOLDED_ANGLE) }
+    }
     runCatching {
-      setHingeAngle(UNFOLDED_ANGLE)
       wakeAndUnlock()
       shell("svc power stayon false")
     }
-    stopVideoRecording()
     mChannel?.let { ch ->
       runCatching {
         ch.shutdown().awaitTermination(5, TimeUnit.SECONDS)
@@ -115,24 +110,49 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
 
   @Test
   fun foldUnfoldAndPowerToggleRendersDisplay() {
-    // 1. Start unfolded (180 degrees) with Settings in the foreground and verify inner display.
+    // 1. Start unfolded (Open, 180 degrees) with Settings in the foreground and verify inner display.
+    waitForUi("document.querySelector('[aria-label^=\"Fold/Unfold\"]') != null", 15_000)
     waitForDisplayRendered("step1_unfolded", expectedFolded = false)
     verifyRenderedScreenshots("step1_unfolded", expectedFolded = false)
 
-    // 2. Fold the device (15 degrees) and verify the outer display renders and is not black.
-    CLog.i("%s: Folding device to %.1f degrees...", TAG, FOLDED_ANGLE)
-    setHingeAngle(FOLDED_ANGLE)
+    // 2. Fold the device via Android Device Hub ("Closed", 0 degrees), verify the outer display,
+    // verify touch input reaches the folded outer screen, and save a snapshot of the folded state.
+    CLog.i("%s: Selecting posture 'Closed' from Android Device Hub toolbar...", TAG)
+    selectPostureFromHub("step2_folded", "Closed", FOLDED_ANGLE)
     waitForDisplayRendered("step2_folded", expectedFolded = true)
     verifyRenderedScreenshots("step2_folded", expectedFolded = true)
+    verifyFoldedTouchInput("step2_folded")
+    val savedFoldedSnapshot = saveSnapshotIfSupported(FOLDED_SNAPSHOT_ID)
 
-    // 3. Unfold (180 degrees) and re-fold (15 degrees) to verify repeated display transitions.
-    CLog.i("%s: Unfolding device to %.1f degrees...", TAG, UNFOLDED_ANGLE)
-    setHingeAngle(UNFOLDED_ANGLE)
+    // 3. Transition through "Half-Open" (90°) and "Open" (180°), then restore the folded snapshot
+    // (or re-select "Closed" if snapshots are disabled) and verify the outer display recovers.
+    CLog.i("%s: Selecting posture 'Half-Open' from Android Device Hub toolbar...", TAG)
+    selectPostureFromHub("step3_half_open", "Half-Open", HALF_OPEN_ANGLE)
+    waitForDisplayRendered("step3_half_open", expectedFolded = false)
+    verifyRenderedScreenshots("step3_half_open", expectedFolded = false)
+
+    CLog.i("%s: Selecting posture 'Open' from Android Device Hub toolbar...", TAG)
+    selectPostureFromHub("step3_unfolded", "Open", UNFOLDED_ANGLE)
     waitForDisplayRendered("step3_unfolded", expectedFolded = false)
     verifyRenderedScreenshots("step3_unfolded", expectedFolded = false)
 
-    CLog.i("%s: Re-folding device to %.1f degrees...", TAG, FOLDED_ANGLE)
-    setHingeAngle(FOLDED_ANGLE)
+    if (savedFoldedSnapshot) {
+      CLog.i("%s: Restoring folded snapshot '%s' from unfolded state...", TAG, FOLDED_SNAPSHOT_ID)
+      restoreAndDeleteSnapshot(FOLDED_SNAPSHOT_ID)
+      eventually("step3_refolded hinge_angle0 == $FOLDED_ANGLE after snapshot restore") {
+        val resp =
+          stub()
+            .getPhysicalModel(
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalModelValue.PhysicalType.HINGE_ANGLE0)
+                .build()
+            )
+        resp.value.dataCount >= 1 && abs(resp.value.getData(0) - FOLDED_ANGLE) <= ANGLE_TOLERANCE
+      }
+    } else {
+      CLog.i("%s: Re-selecting posture 'Closed' from Android Device Hub toolbar...", TAG)
+      selectPostureFromHub("step3_refolded", "Closed", FOLDED_ANGLE)
+    }
     waitForDisplayRendered("step3_refolded", expectedFolded = true)
     verifyRenderedScreenshots("step3_refolded", expectedFolded = true)
 
@@ -165,199 +185,164 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
     assertDisplayDimensions("step4_folded_sleep_rgba", sleepRgbaProto, expectedFolded = true)
     assertBlack("step4_folded_sleep_rgba", sleepRgbaImg, Region.FULL)
     assertRgbaBlackWithOpaqueAlpha("step4_folded_sleep_rgba", sleepRgbaProto)
+    attachScreenshot("step4_folded_sleep_hub_window")
 
     CLog.i("%s: Waking folded display back up (KEYCODE_WAKEUP)...", TAG)
     wakeAndUnlock()
     waitForDisplayRendered("step4_folded_wakeup", expectedFolded = true)
     verifyRenderedScreenshots("step4_folded_wakeup", expectedFolded = true)
 
-    // 5. Unfold back to 180 degrees and verify the inner display renders cleanly.
-    CLog.i("%s: Unfolding device to %.1f degrees after folded power cycle...", TAG, UNFOLDED_ANGLE)
-    setHingeAngle(UNFOLDED_ANGLE)
+    // 5. Unfold back to Open (180 degrees) via Android Device Hub and verify inner display renders.
+    CLog.i("%s: Selecting posture 'Open' from Android Device Hub after folded power cycle...", TAG)
+    selectPostureFromHub("step5_unfolded_final", "Open", UNFOLDED_ANGLE)
     waitForDisplayRendered("step5_unfolded_final", expectedFolded = false)
     verifyRenderedScreenshots("step5_unfolded_final", expectedFolded = false)
 
     assertNoCrash("com.android.settings")
   }
 
-  // --- full-test MP4 video recording ------------------------------------------------------------
+  // --- Android Device Hub UI helpers ------------------------------------------------------------
 
-  private fun findFfmpegBinary(): File? {
-    val osName = System.getProperty("os.name", "")
-    val names =
-      when {
-        osName.contains("Win", ignoreCase = true) -> listOf("ffmpeg_win64.exe", "ffmpeg.exe")
-        osName.contains("Linux", ignoreCase = true) -> listOf("ffmpeg")
-        else -> listOf("ffmpeg_mac64", "ffmpeg")
-      }
-    val candidates = mutableListOf<File>()
-    if (mDisplayDir.isNotEmpty()) {
-      names.forEach { candidates.add(File(mDisplayDir, it)) }
+  private fun selectPostureFromHub(step: String, postureName: String, expectedAngle: Float) {
+    selectToolbarMenuItem(
+      step = step,
+      triggerLabelPrefix = "Fold/Unfold",
+      popupLabel = "Fold/Unfold",
+      itemName = postureName,
+    )
+    eventually("$step hinge_angle0 == $expectedAngle after selecting '$postureName' in Device Hub") {
+      val resp =
+        stub()
+          .getPhysicalModel(
+            PhysicalModelValue.newBuilder()
+              .setTarget(PhysicalModelValue.PhysicalType.HINGE_ANGLE0)
+              .build()
+          )
+      resp.value.dataCount >= 1 && abs(resp.value.getData(0) - expectedAngle) <= ANGLE_TOLERANCE
     }
-    System.getenv("PATH")
-      ?.split(File.pathSeparator)
-      ?.filter { it.isNotEmpty() }
-      ?.forEach { dir -> names.forEach { candidates.add(File(dir, it)) } }
-    candidates.add(File("/usr/bin/ffmpeg"))
-    return candidates.firstOrNull { it.isFile && it.canExecute() }
   }
 
-  private fun videoEncoder(ffmpegPath: String): String {
-    mVideoEncoder?.let { return it }
-    val enc =
+  private fun selectToolbarMenuItem(
+    step: String,
+    triggerLabelPrefix: String,
+    popupLabel: String,
+    itemName: String,
+  ) {
+    waitForUi(
+      "(() => { const b = document.querySelector('[aria-label^=\"$triggerLabelPrefix\"]'); return b != null && !b.disabled; })()",
+      15_000,
+    )
+    val triggerRect =
+      cdp().eval(
+        "(() => { const b = document.querySelector('[aria-label^=\"$triggerLabelPrefix\"]'); if (!b) return null;" +
+          " const r = b.getBoundingClientRect(); return JSON.stringify({x: r.x + r.width / 2, y: r.y + r.height / 2}); })()"
+      ) as? String
+    Assert.assertNotNull("Toolbar menu button '$triggerLabelPrefix' not found", triggerRect)
+    val triggerPos = JSONObject(triggerRect!!)
+    val tx = triggerPos.getDouble("x")
+    val ty = triggerPos.getDouble("y")
+    dispatchMouse("mouseMoved", tx, ty)
+    dispatchMouse("mousePressed", tx, ty)
+    Thread.sleep(50)
+    dispatchMouse("mouseReleased", tx, ty)
+
+    val popupCheckJs =
+      "(() => { const p = document.querySelector('[aria-label=\"$popupLabel\"]');" +
+        " if (!p) return false;" +
+        " return [...p.querySelectorAll('.popup-item')].some(i => i.textContent.trim() === '$itemName'); })()"
+    if (!runCatching { cdp().eval(popupCheckJs) == true }.getOrDefault(false)) {
+      Thread.sleep(150)
+      if (!runCatching { cdp().eval(popupCheckJs) == true }.getOrDefault(false)) {
+        cdp().eval("document.querySelector('[aria-label^=\"$triggerLabelPrefix\"]')?.click()")
+      }
+    }
+    waitForUi(popupCheckJs, 10_000)
+    Thread.sleep(250)
+    attachScreenshot("${step}_menu_${itemName.lowercase().replace(Regex("\\W+"), "_")}")
+
+    val itemRect =
+      cdp().eval(
+        "(() => { const p = document.querySelector('[aria-label=\"$popupLabel\"]'); if (!p) return null;" +
+          " const item = [...p.querySelectorAll('.popup-item')].find(i => i.textContent.trim() === '$itemName');" +
+          " if (!item) return null;" +
+          " const r = item.getBoundingClientRect();" +
+          " return JSON.stringify({x: r.x + r.width / 2, y: r.y + r.height / 2}); })()"
+      ) as? String
+    Assert.assertNotNull("Menu item '$itemName' not found in '$popupLabel' popup", itemRect)
+    val itemPos = JSONObject(itemRect!!)
+    val ix = itemPos.getDouble("x")
+    val iy = itemPos.getDouble("y")
+    dispatchMouse("mouseMoved", ix, iy)
+    Thread.sleep(100)
+    dispatchMouse("mousePressed", ix, iy)
+    Thread.sleep(50)
+    dispatchMouse("mouseReleased", ix, iy)
+
+    Thread.sleep(300)
+    if (
       runCatching {
-          val proc =
-            ProcessBuilder(ffmpegPath, "-hide_banner", "-encoders")
-              .redirectErrorStream(true)
-              .start()
-          val out = proc.inputStream.bufferedReader().readText()
-          proc.waitFor(5, TimeUnit.SECONDS)
-          when {
-            out.contains("libx264") -> "libx264"
-            out.contains("libopenh264") -> "libopenh264"
-            else -> "mpeg4"
-          }
+          cdp().eval("document.querySelector('[aria-label=\"$popupLabel\"]') != null") == true
         }
-        .getOrDefault("mpeg4")
-    mVideoEncoder = enc
-    return enc
+        .getOrDefault(false)
+    ) {
+      cdp().eval(
+        "(() => { const p = document.querySelector('[aria-label=\"$popupLabel\"]'); if (!p) return;" +
+          " const item = [...p.querySelectorAll('.popup-item')].find(i => i.textContent.trim() === '$itemName');" +
+          " item?.click(); })()"
+      )
+    }
+    waitForUi(
+      "document.querySelector('[aria-label=\"$triggerLabelPrefix (currently $itemName)\"]') != null",
+      15_000,
+    )
   }
 
-  private fun startVideoRecording() {
-    val ffmpegBin = findFfmpegBinary()
-    if (ffmpegBin == null) {
-      CLog.w("%s: ffmpeg binary not found (display_dir=%s), skipping video recording", TAG, mDisplayDir)
-      return
-    }
-    val videoFile = Files.createTempFile("${logPrefix}_video_", ".mp4").toFile()
-    val logFile = Files.createTempFile("ffmpeg_log_", ".txt").toFile()
-    val encoder = videoEncoder(ffmpegBin.absolutePath)
-    val cmd =
-      mutableListOf(
-        ffmpegBin.absolutePath,
-        "-y",
-        "-nostats",
-        "-f",
-        "image2pipe",
-        "-framerate",
-        "5",
-        "-c:v",
-        "png",
-        "-i",
-        "-",
-        "-threads",
-        "2",
-        "-c:v",
-        encoder,
-      )
-    if (encoder == "libx264") {
-      cmd.addAll(
-        listOf(
-          "-preset",
-          "ultrafast",
-          "-crf",
-          "23",
-          "-x264-params",
-          "threads=2:lookahead_threads=1",
-        )
-      )
-    } else if (encoder == "mpeg4") {
-      cmd.addAll(listOf("-q:v", "5"))
-    }
-    cmd.addAll(listOf("-pix_fmt", "yuv420p", "-movflags", "faststart", videoFile.absolutePath))
-    CLog.i("%s: Starting video recording with command: %s", TAG, cmd.joinToString(" "))
-    val proc = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(logFile).start()
-    mFfmpeg = proc
-    mVideoFile = videoFile
-    mFfmpegLog = logFile
-    mVideoRunning = true
-    mVideoThread =
-      Thread(
-          {
-            val out = proc.outputStream
-            val fmt =
-              ImageFormat.newBuilder().setFormat(ImageFormat.ImgFormat.PNG).setDisplay(0).build()
-            while (mVideoRunning) {
-              val startMs = System.currentTimeMillis()
-              runCatching {
-                val proto =
-                  EmulatorControllerGrpc.newBlockingStub(mChannel!!)
-                    .withMaxInboundMessageSize(64 * 1024 * 1024)
-                    .withDeadlineAfter(5, TimeUnit.SECONDS)
-                    .getScreenshot(fmt)
-                val rawBytes = proto.image.toByteArray()
-                if (rawBytes.isNotEmpty()) {
-                  val src = ImageIO.read(ByteArrayInputStream(rawBytes))
-                  if (src != null) {
-                    val canvas =
-                      BufferedImage(
-                        VIDEO_CANVAS_WIDTH,
-                        VIDEO_CANVAS_HEIGHT,
-                        BufferedImage.TYPE_INT_RGB,
-                      )
-                    val g = canvas.createGraphics()
-                    g.color = Color(32, 32, 32)
-                    g.fillRect(0, 0, VIDEO_CANVAS_WIDTH, VIDEO_CANVAS_HEIGHT)
-                    val drawW = (src.width / 2).coerceIn(1, VIDEO_CANVAS_WIDTH)
-                    val drawH = (src.height / 2).coerceIn(1, VIDEO_CANVAS_HEIGHT)
-                    val x = ((VIDEO_CANVAS_WIDTH - drawW) / 2).coerceAtLeast(0)
-                    val y = ((VIDEO_CANVAS_HEIGHT - drawH) / 2).coerceAtLeast(0)
-                    g.drawImage(src, x, y, drawW, drawH, null)
-                    g.dispose()
-                    val pngBuf = ByteArrayOutputStream()
-                    ImageIO.write(canvas, "PNG", pngBuf)
-                    out.write(pngBuf.toByteArray())
-                    out.flush()
-                  }
-                }
-              }
-              val sleepMs = 200L - (System.currentTimeMillis() - startMs)
-              if (sleepMs > 10L && mVideoRunning) {
-                runCatching { Thread.sleep(sleepMs) }
-              }
-            }
-          },
-          "foldable-video-recorder",
-        )
-        .apply {
-          isDaemon = true
-          start()
-        }
+  private fun hubCanvasDimensions(): Pair<Int, Int>? {
+    val raw =
+      cdp().eval(
+        "(() => {" +
+          " const c = [...document.querySelectorAll('canvas')].find(e => !e.classList.contains('hidden'));" +
+          " if (c) return JSON.stringify({w: c.width, h: c.height});" +
+          " const v = [...document.querySelectorAll('video')].find(e => !e.classList.contains('hidden'));" +
+          " if (v && v.videoWidth > 0 && v.videoHeight > 0) return JSON.stringify({w: v.videoWidth, h: v.videoHeight});" +
+          " return null; })()"
+      ) as? String ?: return null
+    val obj = JSONObject(raw)
+    return obj.getInt("w") to obj.getInt("h")
   }
 
-  private fun stopVideoRecording() {
-    mVideoRunning = false
-    mVideoThread?.let { t ->
-      runCatching { t.join(5_000) }
+  private fun hubCanvasScreenshot(tag: String, attach: Boolean = true): BufferedImage {
+    val dataUrl =
+      cdp().eval(
+        "(() => {" +
+          " const c = [...document.querySelectorAll('canvas')].find(e => !e.classList.contains('hidden'));" +
+          " if (c) return c.toDataURL('image/png');" +
+          " const v = [...document.querySelectorAll('video')].find(e => !e.classList.contains('hidden'));" +
+          " if (!v || v.videoWidth <= 0 || v.videoHeight <= 0) return null;" +
+          " const off = document.createElement('canvas');" +
+          " off.width = v.videoWidth; off.height = v.videoHeight;" +
+          " off.getContext('2d').drawImage(v, 0, 0);" +
+          " return off.toDataURL('image/png'); })()"
+      ) as? String
+    Assert.assertNotNull("Visible canvas/video not found in Android Device Hub for $tag", dataUrl)
+    val bytes = Base64.getDecoder().decode(dataUrl!!.substringAfter("base64,"))
+    if (attach) attachPng(tag, bytes)
+    return decodePng(bytes, tag)
+  }
+
+  private fun verifyFoldedTouchInput(stage: String) {
+    val baselineInput = shell("dumpsys input")
+    swipeScreen(0.5, 0.75, 0.5, 0.25)
+    Thread.sleep(250)
+    tapScreen(0.5, 0.5)
+    attachScreenshot("${stage}_after_touch")
+    eventually("$stage folded touch MotionEvents delivered to guest InputDispatcher") {
+      val currentInput = shell("dumpsys input")
+      currentInput != baselineInput &&
+        currentInput.contains("MotionEvent") &&
+        currentInput.contains("action=DOWN") &&
+        currentInput.contains("action=UP")
     }
-    mVideoThread = null
-    mFfmpeg?.let { proc ->
-      runCatching { proc.outputStream.close() }
-      runCatching {
-        if (!proc.waitFor(15, TimeUnit.SECONDS)) {
-          proc.destroyForcibly()
-        }
-      }
-    }
-    mFfmpeg = null
-    mFfmpegLog?.let { f ->
-      if (f.exists()) {
-        mLogs.addTestLog("ffmpeg_log", LogDataType.TEXT, ByteArrayInputStreamSource(f.readBytes()))
-        f.delete()
-      }
-    }
-    mFfmpegLog = null
-    mVideoFile?.let { f ->
-      if (f.exists() && f.length() > 0) {
-        mLogs.addTestLog(
-          "${logPrefix}_video",
-          LogDataType.MP4,
-          ByteArrayInputStreamSource(f.readBytes()),
-        )
-      }
-      f.delete()
-    }
-    mVideoFile = null
   }
 
   // --- foldable & gRPC helpers ------------------------------------------------------------------
@@ -366,6 +351,36 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
     EmulatorControllerGrpc.newBlockingStub(mChannel!!)
       .withMaxInboundMessageSize(64 * 1024 * 1024)
       .withDeadlineAfter(30, TimeUnit.SECONDS)
+
+  private fun hypervisorStub(): HypervisorServiceGrpc.HypervisorServiceBlockingStub =
+    HypervisorServiceGrpc.newBlockingStub(mChannel!!)
+      .withDeadlineAfter(SNAPSHOT_DEADLINE_SEC, TimeUnit.SECONDS)
+
+  private fun saveSnapshotIfSupported(snapshotId: String): Boolean {
+    val op =
+      hypervisorStub()
+        .createSnapshot(CreateSnapshotRequest.newBuilder().setSnapshotId(snapshotId).build())
+    Assert.assertTrue("CreateSnapshot($snapshotId) not done: $op", op.done)
+    if (op.hasError() && op.error.message.contains("-no-snapshot")) {
+      CLog.i("%s: Snapshots disabled (-no-snapshot); skipping runtime snapshot step", TAG)
+      return false
+    }
+    Assert.assertFalse("CreateSnapshot($snapshotId) failed: ${op.error}", op.hasError())
+    return true
+  }
+
+  private fun restoreAndDeleteSnapshot(snapshotId: String) {
+    val restoreOp =
+      hypervisorStub()
+        .restoreSnapshot(RestoreSnapshotRequest.newBuilder().setSnapshotId(snapshotId).build())
+    Assert.assertTrue("RestoreSnapshot($snapshotId) not done: $restoreOp", restoreOp.done)
+    Assert.assertFalse(
+      "RestoreSnapshot($snapshotId) failed: ${restoreOp.error}",
+      restoreOp.hasError(),
+    )
+    hypervisorStub()
+      .deleteSnapshot(DeleteSnapshotRequest.newBuilder().setSnapshotId(snapshotId).build())
+  }
 
   private fun openGrpcChannel(serial: String): ManagedChannel {
     findEmulator(serial)?.let { return getHostGrpcChannel(it) }
@@ -376,35 +391,10 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
       .build()
   }
 
-  /** Fallback scan of emulator discovery directories on Linux, macOS, and Windows. */
+  /** Fallback lookup of gRPC port via UiTestBase's cross-platform discovery scanner. */
   private fun grpcPortFromDiscovery(serial: String): String? {
-    val consolePort = serial.removePrefix("emulator-")
-    val dirs = mutableListOf<File>()
-    System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotEmpty() }?.let { dirs.add(File(it, "avd/running")) }
-    runCatching { com.sun.security.auth.module.UnixSystem().getUid() }
-      .getOrNull()
-      ?.let { dirs.add(File("/run/user/$it/avd/running")) }
-    System.getenv("LOCALAPPDATA")?.takeIf { it.isNotEmpty() }?.let {
-      dirs.add(File(it, "Temp/avd/running"))
-    }
-    System.getProperty("user.home")?.takeIf { it.isNotEmpty() }?.let { home ->
-      dirs.add(File(home, "Library/Caches/TemporaryItems/avd/running"))
-      dirs.add(File(home, ".android/avd/running"))
-      dirs.add(File(home, "AppData/Local/Temp/avd/running"))
-    }
-    for (dir in dirs) {
-      val files = dir.listFiles { f -> f.name.startsWith("pid_") && f.name.endsWith(".ini") } ?: continue
-      for (f in files) {
-        val kv =
-          f.readLines()
-            .filter { "=" in it && !it.trim().startsWith(";") }
-            .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
-        if (kv["port.serial"] == consolePort && !kv["grpc.port"].isNullOrEmpty()) {
-          return kv["grpc.port"]
-        }
-      }
-    }
-    return null
+    val file = findDiscoveryFile(serial) ?: return null
+    return readDiscoveryMap(file)["grpc.port"]?.takeIf { it.isNotEmpty() }
   }
 
   private fun setHingeAngle(degrees: Float) {
@@ -431,14 +421,23 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
     val label = if (expectedFolded) "folded outer" else "unfolded inner"
     eventually("$stage $label display format", timeoutMs = 15_000) {
       val (proto, _) = hostPngScreenshot("${stage}_fmt_poll", attach = false)
-      if (expectedFolded) isFoldedFormat(proto) else isUnfoldedFormat(proto)
+      val dims = hubCanvasDimensions()
+      val hubOk =
+        dims != null &&
+          if (expectedFolded) dims.first == FOLDED_WIDTH && dims.second > 0
+          else dims.first >= UNFOLDED_MIN_WIDTH && dims.second > 0
+      val hostOk = if (expectedFolded) isFoldedFormat(proto) else isUnfoldedFormat(proto)
+      hostOk && hubOk
     }
     ensureSettingsInForeground()
     var consecutiveRendered = 0
     eventually("$stage $label display rendered", timeoutMs = 20_000) {
       val (proto, img) = hostPngScreenshot("${stage}_poll", attach = false)
+      val hubImg = hubCanvasScreenshot("${stage}_hub_poll", attach = false)
       val formatOk = if (expectedFolded) isFoldedFormat(proto) else isUnfoldedFormat(proto)
-      if (formatOk && centerLuma(img).looksRendered()) {
+      val hubWidthOk =
+        if (expectedFolded) hubImg.width == FOLDED_WIDTH else hubImg.width >= UNFOLDED_MIN_WIDTH
+      if (formatOk && hubWidthOk && centerLuma(img).looksRendered() && centerLuma(hubImg).looksRendered()) {
         consecutiveRendered++
         consecutiveRendered >= 2
       } else {
@@ -484,6 +483,19 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
   }
 
   private fun verifyRenderedScreenshots(stage: String, expectedFolded: Boolean) {
+    attachScreenshot("${stage}_hub_window")
+
+    val hubCanvasImg = hubCanvasScreenshot("${stage}_hub_canvas")
+    if (expectedFolded) {
+      Assert.assertEquals("${stage}_hub_canvas width", FOLDED_WIDTH, hubCanvasImg.width)
+    } else {
+      Assert.assertTrue(
+        "${stage}_hub_canvas expected width >= $UNFOLDED_MIN_WIDTH, got ${hubCanvasImg.width}",
+        hubCanvasImg.width >= UNFOLDED_MIN_WIDTH,
+      )
+    }
+    assertNotBlack("${stage}_hub_canvas", hubCanvasImg)
+
     val (pngProto, pngImg) = hostPngScreenshot("${stage}_host_png")
     assertDisplayDimensions("${stage}_host_png", pngProto, expectedFolded)
     assertNotBlack("${stage}_host_png", pngImg)
@@ -505,9 +517,6 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
     shell("wm dismiss-keyguard")
     shell("svc power stayon true")
   }
-
-  private fun resumedActivity(): String =
-    shell("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'")
 
   private fun ensureSettingsInForeground() {
     wakeAndUnlock()
@@ -531,16 +540,6 @@ class FoldableDisplayTest : BaseHostJUnit4Test() {
   private fun assertNoCrash(pkg: String) {
     val crashes = shell("logcat -b crash -d").lines().filter { it.contains(pkg) }
     Assert.assertTrue("$pkg crashed:\n${crashes.joinToString("\n")}", crashes.isEmpty())
-  }
-
-  private fun eventually(what: String, timeoutMs: Long = 10_000, cond: () -> Boolean) {
-    val end = System.currentTimeMillis() + timeoutMs
-    while (System.currentTimeMillis() < end) {
-      if (runCatching(cond).getOrDefault(false)) return
-      Thread.sleep(250)
-    }
-    runCatching { hostPngScreenshot("timeout_${what.replace(Regex("\\W+"), "_")}") }
-    Assert.fail("Timed out after ${timeoutMs}ms waiting for: $what")
   }
 
   // --- screenshots & image analysis (following //ets/ui/RenderingUiTestBase.kt) -----------------

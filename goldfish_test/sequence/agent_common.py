@@ -169,12 +169,13 @@ def _ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
     return ac
 
 
-# Host UI test modules under //ets/ui that take the device hub and display options.
+# Host UI test modules that take the device hub and display options.
 _UI_TEST_MODULES = (
     "DeviceHubUiTest",
+    "FoldableDisplayTest",
+    "MapsUiTest",
     "SnapshotUiTest",
     "WebGlAquariumUiTest",
-    "MapsUiTest",
 )
 
 
@@ -230,7 +231,7 @@ def ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
                 ]
             )
     if ns.display_dir:
-        for ui_mod in (*_UI_TEST_MODULES, "FoldableDisplayTest", "SnapshotRotationTest"):
+        for ui_mod in (*_UI_TEST_MODULES, "SnapshotRotationTest"):
             ac.tradefed.args.extend(
                 [
                     "--module-arg",
