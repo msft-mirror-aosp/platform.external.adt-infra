@@ -23,6 +23,7 @@ java_binary(
     visibility = ["//ets:__pkg__"],
     runtime_deps = [
         "//ets/foldable:foldable_display_test",
+        "//ets/java/com/android/tools/e2etests/angletraces:angle_traces_test",
         "//ets/java/com/android/tools/e2etests/avd:avd_test",
         "//ets/java/com/android/tools/e2etests/deqp:deqp_runner_test",
         "//ets/java/com/android/tools/e2etests/discovery:display_name_test",

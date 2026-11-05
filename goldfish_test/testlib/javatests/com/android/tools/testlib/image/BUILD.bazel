@@ -1,0 +1,12 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_test")
+
+kt_jvm_test(
+    name = "fuzzy_image_comparator_test",
+    size = "small",
+    srcs = ["FuzzyImageComparatorTest.kt"],
+    test_class = "com.android.tools.testlib.image.FuzzyImageComparatorTest",
+    deps = [
+        "//testlib/java/com/android/tools/testlib/image:fuzzy_image_comparator",
+        "@bazel_tools//tools/jdk:TestRunner",
+    ],
+)
