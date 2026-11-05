@@ -7,6 +7,7 @@ Host tests of the emulator's snapshot support, run by Tradefed against a booted 
 | `SnapshotVersionTest` | `<avd>/snapshots/default_boot/version.txt` gates the Quickboot load: matching version loads, a mismatch cold boots. |
 | `AdbEmuSnapshotTest` | `adb emu avd snapshot save\|load\|del\|list` (the console, through the legacy `SnapshotService`): a snapshot saved by name gets its directory, loads back and is removed by `del`; bad arguments and `-no-snapshot` are rejected. |
 | `NamedSnapshotTest` | Snapshots saved under a name at runtime through `HypervisorService` v2: create / list / restore / delete, incompatible and invalid snapshots are rejected, `-no-snapshot` rejects save and load, and a relaunch with `-snapshot <name>` resumes from a snapshot created over gRPC. |
+| `SnapshotRotationTest` | Display rotation and screenshot aspect ratio across runtime snapshot save/load (`adb emu avd snapshot`) and warm-boot relaunch from `default_boot` (b/476026968). |
 
 Every snapshot owns `<avd>/snapshots/<name>/` (`version.txt` written by the emulator, `renderer/`
 written by QEMU's virtio-gpu-rutabaga device) next to the qcow2 internal snapshot tagged `<name>`.
