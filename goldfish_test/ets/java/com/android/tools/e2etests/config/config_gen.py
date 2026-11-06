@@ -141,6 +141,7 @@ EXCLUSIONS[Kind.EMU_NOW_NO_DEQP] = EXCLUSIONS[Kind.EMU_NOW] | {
         "com.android.tools.e2etests.vulkan.VulkanAppTest#testRunVulkanSamplesSwapchainImages",
         "com.android.tools.e2etests.vulkan.VulkanAppTest#testRunVulkanSamplesSubpasses",
         "com.android.tools.e2etests.vulkan.VulkanAppTest#vulkanLavapipe",
+        "com.android.tools.e2etests.vulkan.VulkanAppTest#vulkanLegacyApiGating",
     ],
 }
 
