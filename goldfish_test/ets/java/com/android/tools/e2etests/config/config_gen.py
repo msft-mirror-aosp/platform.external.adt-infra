@@ -29,6 +29,7 @@ ALL_MODULES = [
     "AvdTest",
     "BatteryTest",
     "BootTest",
+    "BrightnessTest",
     "CallTest",
     "ClipboardTest",
     "ConnectivityTest",
@@ -69,6 +70,7 @@ EXCLUSIONS = {
         # Not yet implemented on emu-next.
         "AccessibilityTest": [],
         "AvdTest": [],
+        "BrightnessTest": [],
         "CallTest": [],
         # Failing on emu-next.
         "ControlKeysTest": [
