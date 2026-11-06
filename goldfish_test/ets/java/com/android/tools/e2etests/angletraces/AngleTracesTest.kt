@@ -137,6 +137,12 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
 
   @Test
   fun testAngleTraces() {
+    val apiLevel = getDevice().apiLevel
+    Assume.assumeTrue(
+      "Skipping AngleTracesTest on API $apiLevel: Vulkan on goldfish_gpu requires API >= 31",
+      apiLevel >= 31,
+    )
+
     val abiList = shell("getprop ro.product.cpu.abilist").trim()
     Assume.assumeTrue(
       "The prebuilt angle_trace_tests APK is x86_64 only; the device supports $abiList",
