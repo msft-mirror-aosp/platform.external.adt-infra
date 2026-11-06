@@ -5,7 +5,7 @@ load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_test")
 load(
     "//sequence:api_level.bzl",
-    "SUPPORTED_API_LEVELS",
+    "SYSIMG_API_LEVELS",
     "avd_ini_args_for_api",
     "select_by_os_and_api",
     "sysimg_repo_for_api",
@@ -88,6 +88,7 @@ def _boot_normal_config(args, data, api_level = None):
             "$(rlocationpath @%s//:BUILD.bazel)" % sysimg_repo_for_api(api, "arm64-v8a"),
         ] + avd_ini_args_for_api(api),
         api_level = api_level,
+        api_levels = SYSIMG_API_LEVELS,
     )
     ret_data = data + [
         "@goldfish//emulator:release",
@@ -102,6 +103,7 @@ def _boot_normal_config(args, data, api_level = None):
             "@%s//:all_files" % sysimg_repo_for_api(api, "arm64-v8a"),
         ],
         api_level = api_level,
+        api_levels = SYSIMG_API_LEVELS,
     )
     return ret_args, ret_data
 
@@ -128,6 +130,7 @@ def _boot_local_config(args, data):
             "@%s//:BUILD.bazel" % sysimg_repo_for_api(api, "arm64-v8a"),
             "@%s//:all_files" % sysimg_repo_for_api(api, "arm64-v8a"),
         ],
+        api_levels = SYSIMG_API_LEVELS,
     )
     return ret_args, ret_data
 
@@ -142,7 +145,7 @@ def ets_boot_emulator(name, config, args = [], data = [], tags = [], api_level =
         args: Additional arguments to pass to the bazel targets.
         data: Additional data to pass to the bazel targets.
         tags: Additional tags to pass to the bazel targets.
-        api_level: Optional fixed API level (29..37). When None, responds to `--define api_level=<29..37>`.
+        api_level: Optional fixed API level (see SYSIMG_API_LEVELS). When None, responds to `--define api_level=<N>`.
     """
 
     # Normal version which starts an emulator.
@@ -205,7 +208,7 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         args: Additional arguments to pass to the bazel targets.
         data: Additional data to pass to the bazel targets.
         tags: Additional tags to pass to the bazel targets.
-        generate_api_targets: If True, also generates `<name>_api_<29..37>` targets.
+        generate_api_targets: If True, also generates `<name>_api_<N>` targets for each N in SYSIMG_API_LEVELS.
     """
     vulkan_apps = [
         "gears",
@@ -260,7 +263,7 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         tags = tags,
     )
     if generate_api_targets:
-        for api in SUPPORTED_API_LEVELS:
+        for api in SYSIMG_API_LEVELS:
             ets_boot_emulator(
                 name = "%s_api_%d" % (name, api),
                 args = plan_args,
@@ -411,7 +414,7 @@ def ets_device_test(
         custom_package = package,
         manifest = manifest_file,
         manifest_values = {
-            "minSdkVersion": "28",
+            "minSdkVersion": "24",
             "targetSdkVersion": "36",
         },
         deps = [":" + name + "_lib"],

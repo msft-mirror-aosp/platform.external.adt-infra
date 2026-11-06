@@ -38,6 +38,7 @@ ALL_MODULES = [
     "DisplayNameTest",
     "FoldableDisplayTest",
     "InputTest",
+    "LegacyInputTest",
     "MapsUiTest",
     "NamedSnapshotTest",
     "NetsimDaemonTest",
@@ -93,6 +94,8 @@ EXCLUSIONS = {
         "AngleTracesTest": [],
         # Exercises the v2 AudioService, which only emu-next implements.
         "AudioTest": [],
+        # Tests emu-next's goldfish-events device gating on API < 29.
+        "LegacyInputTest": [],
         # Needs an X display to run the Electron UI, which CI bots lack.
         "DeviceHubUiTest": [],
         "MapsUiTest": [],

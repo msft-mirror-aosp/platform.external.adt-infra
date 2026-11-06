@@ -14,6 +14,7 @@
 package com.android.tools.e2etests.input
 
 import android.content.Intent
+import android.os.Build
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -28,6 +29,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert
+import org.junit.Assume
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -41,6 +43,10 @@ class AndroidInputTest {
     @BeforeClass
     @JvmStatic
     fun setUpClass() {
+      Assume.assumeTrue(
+          "QEMU Virtio Keyboard requires API >= 29 (running API ${Build.VERSION.SDK_INT})",
+          Build.VERSION.SDK_INT >= 29,
+      )
       sharedObserver = EventObserver.observer("QEMU Virtio Keyboard")
       sharedObserver.start()
     }
@@ -48,7 +54,9 @@ class AndroidInputTest {
     @AfterClass
     @JvmStatic
     fun tearDownClass() {
-      sharedObserver.stop()
+      if (::sharedObserver.isInitialized) {
+        sharedObserver.stop()
+      }
     }
   }
 
