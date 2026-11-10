@@ -410,8 +410,8 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
   }
 
   private fun prepareDevice(prebuilts: File) {
-    wakeUp()
-    shell("svc power stayon true")
+    // The trace replays in an activity, whose window needs an awake and unlocked screen.
+    shell("input keyevent KEYCODE_WAKEUP && wm dismiss-keyguard && svc power stayon true")
 
     val apk = File(prebuilts, APK_NAME)
     CLog.logAndDisplay(LogLevel.INFO, "Installing %s", apk.absolutePath)
@@ -422,8 +422,7 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     }
     shell("appops set $PACKAGE MANAGE_EXTERNAL_STORAGE allow")
 
-    shell("rm -rf $DEVICE_ROOT")
-    shell("mkdir -p $DEVICE_ROOT/gen $DEVICE_ROOT/src/tests/perf_tests")
+    shell("rm -rf $DEVICE_ROOT && mkdir -p $DEVICE_ROOT/gen $DEVICE_ROOT/src/tests/perf_tests")
     for ((local, remote) in
       listOf(
         File(prebuilts, TRACE_LIST) to "$DEVICE_ROOT/gen/$TRACE_LIST",
@@ -434,12 +433,6 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
         getDevice().pushFile(local, remote),
       )
     }
-  }
-
-  /** The trace replays in an activity, whose window needs an awake and unlocked screen. */
-  private fun wakeUp() {
-    shell("input keyevent KEYCODE_WAKEUP")
-    shell("wm dismiss-keyguard")
   }
 
   private fun runTrace(
@@ -482,8 +475,10 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     size = "${width}x$height"
 
     val deviceTraceDir = "$DEVICE_ROOT/src/tests/restricted_traces/$trace"
-    shell("rm -rf $DEVICE_SCREENSHOT_DIR $DEVICE_STDOUT")
-    shell("mkdir -p $deviceTraceDir $DEVICE_SCREENSHOT_DIR")
+    shell(
+      "rm -rf $deviceTraceDir $DEVICE_SCREENSHOT_DIR $DEVICE_STDOUT && " +
+        "mkdir -p $deviceTraceDir $DEVICE_SCREENSHOT_DIR"
+    )
     try {
       for (file in listOf(traceJson, traceData)) {
         if (!getDevice().pushFile(file, "$deviceTraceDir/${file.name}")) {
@@ -491,7 +486,6 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
         }
       }
 
-      wakeUp()
       val command = instrumentCommand(trace)
       val run = getDevice().executeShellV2Command(command, traceTimeout, TimeUnit.SECONDS, 0)
       addTextLog(
