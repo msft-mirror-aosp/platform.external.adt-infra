@@ -42,7 +42,7 @@ rendering errors in the emulator's graphics stack.
 ## Running the Test
 
 `AngleTracesTest` runs in presubmits (`@goldfish_test//ets:presubmit`), with `ets_plan`
-passing the extracted `@angle_traces` directory via `angle_traces_dir` on Linux. To run only
+passing the extracted `@angle_traces` directory via `angle_traces_dir`. To run only
 `AngleTracesTest` against a running emulator instance:
 
 ```bash

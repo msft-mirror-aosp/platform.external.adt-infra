@@ -109,19 +109,9 @@ ets_plan(
     plan = "ets",
 )
 
-# AngleTracesTest only runs in Linux presubmits (the prebuilt APK is x86_64 and
-# the golden images were captured on Linux with -gpu lavapipe).
-_PRESUBMIT_ARGS = select({
-    "@platforms//os:linux": [],
-    "@platforms//os:macos": [
-        "--tradefed_args=--exclude-filter,AngleTracesTest",
-    ],
-})
-
 # Runs the presubmit ETS plan.
 ets_plan(
     name = "ets_presubmit",
-    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
 )
 
@@ -134,7 +124,6 @@ ets_plan(
 # Targets to run ETS in exclusive mode for less contention.
 ets_plan(
     name = "exclusive_ets_presubmit",
-    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
     tags = ["exclusive"],
 )
