@@ -22,6 +22,7 @@ ets_host_test(
 ets_plan(
     name = "angle_traces",
     args = [
+        "--skip_snapshot_relaunch",
         "--tradefed_args=--include-filter,AngleTracesTest",
     ],
     generate_api_targets = False,
