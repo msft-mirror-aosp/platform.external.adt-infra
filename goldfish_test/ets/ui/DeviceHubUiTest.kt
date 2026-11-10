@@ -1,5 +1,6 @@
 package com.android.tools.e2etests.ui
 
+import com.android.tools.testlib.cdp.Cdp
 import com.android.tools.testlib.emu.findEmulator
 import com.android.tradefed.config.Option
 import com.android.tradefed.log.LogUtil.CLog
@@ -10,19 +11,9 @@ import com.android.tradefed.testtype.DeviceJUnit4ClassRunner.TestLogData
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test
 import java.io.File
 import java.net.ServerSocket
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.net.http.WebSocket
 import java.nio.file.Files
 import java.util.Base64
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert
@@ -779,107 +770,6 @@ class DeviceHubUiTest : UiTestBase() {
       if (Files.exists(backupPath) && !Files.exists(iniPath)) {
         runCatching { Files.move(backupPath, iniPath, StandardCopyOption.REPLACE_EXISTING) }
       }
-    }
-  }
-}
-
-/** Minimal Chrome DevTools Protocol client using the JDK WebSocket. */
-class Cdp
-private constructor(
-  private val ws: WebSocket,
-  private val pending: ConcurrentHashMap<Int, CompletableFuture<JSONObject>>,
-) {
-  private val ids = AtomicInteger()
-
-  fun call(method: String, params: JSONObject = JSONObject(), timeoutSec: Long = 10): JSONObject {
-    val id = ids.incrementAndGet()
-    val future = CompletableFuture<JSONObject>()
-    pending[id] = future
-    try {
-      val msg = JSONObject().put("id", id).put("method", method).put("params", params).toString()
-      synchronized(ws) {
-        ws.sendText(msg, true).get(timeoutSec, TimeUnit.SECONDS)
-      }
-      val resp = future.get(timeoutSec, TimeUnit.SECONDS)
-      if (resp.has("error")) throw IllegalStateException("CDP $method failed: ${resp.get("error")}")
-      return resp
-    } finally {
-      pending.remove(id)
-    }
-  }
-
-  fun eval(expr: String): Any? {
-    val result =
-      call("Runtime.evaluate", JSONObject().put("expression", expr).put("returnByValue", true))
-        .getJSONObject("result")
-        .getJSONObject("result")
-    return if (result.has("value")) result.get("value") else null
-  }
-
-  fun close() {
-    synchronized(ws) {
-      ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS)
-    }
-  }
-
-  companion object {
-    /**
-     * Connects to the first DevTools target on 127.0.0.1:[port] that matches [isTarget] (by default
-     * the first page). The target's webSocketDebuggerUrl is rebuilt against 127.0.0.1:[port] because
-     * Chrome on Android, reached through `adb forward`, may report it without a host.
-     */
-    fun connect(
-      port: Int,
-      timeoutMs: Long = 60_000,
-      isTarget: (JSONObject) -> Boolean = { it.getString("type") == "page" },
-    ): Cdp {
-      val http = HttpClient.newHttpClient()
-      val end = System.currentTimeMillis() + timeoutMs
-      var wsUrl: String? = null
-      while (wsUrl == null && System.currentTimeMillis() < end) {
-        wsUrl =
-          runCatching {
-              val body =
-                http
-                  .send(
-                    HttpRequest.newBuilder(URI("http://127.0.0.1:$port/json/list")).build(),
-                    HttpResponse.BodyHandlers.ofString(),
-                  )
-                  .body()
-              val targets = JSONArray(body)
-              val target =
-                (0 until targets.length())
-                  .map { targets.getJSONObject(it) }
-                  .first { isTarget(it) }
-              "ws://127.0.0.1:$port" + URI(target.getString("webSocketDebuggerUrl")).rawPath
-            }
-            .getOrNull()
-        if (wsUrl == null) Thread.sleep(500)
-      }
-      requireNotNull(wsUrl) { "CDP endpoint on port $port never came up" }
-
-      val pending = ConcurrentHashMap<Int, CompletableFuture<JSONObject>>()
-      val listener =
-        object : WebSocket.Listener {
-          private val buf = StringBuilder()
-
-          override fun onText(w: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
-            buf.append(data)
-            if (last) {
-              val msg = JSONObject(buf.toString())
-              buf.setLength(0)
-              if (msg.has("id")) pending.remove(msg.getInt("id"))?.complete(msg)
-            }
-            w.request(1)
-            return null
-          }
-        }
-      val ws =
-        http
-          .newWebSocketBuilder()
-          .buildAsync(URI(wsUrl), listener)
-          .get(10, TimeUnit.SECONDS)
-      return Cdp(ws, pending)
     }
   }
 }
