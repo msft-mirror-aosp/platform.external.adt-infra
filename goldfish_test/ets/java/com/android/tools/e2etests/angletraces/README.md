@@ -89,21 +89,25 @@ capturing golden screenshots, and regenerating `angle_traces.zip` for `@angle_tr
 `angle_traces_dir` expects `prebuilts/` and `golden/` subdirectories structured as follows:
 
 1. Check out ANGLE with the desired traces enabled in `.gclient` `custom_vars`
-   (`"checkout_angle_restricted_trace_<trace>": True`), and build `angle_trace_tests` with GN args:
+   (`"checkout_angle_restricted_trace_<trace>": True`), and build `angle_trace_tests` for both
+   `x64` (`x86_64`) and `arm64` (`arm64-v8a`) with GN args:
 
    ```gn
    target_os = "android"
-   target_cpu = "x64"
+   target_cpu = "x64"  # and "arm64"
    is_component_build = false
    is_debug = false
    angle_assert_always_on = true
+   angle_debug_layers_enabled = false
    angle_enable_vulkan = true
+   angle_enable_vulkan_validation_layers = false
+   angle_enable_vulkan_api_dump_layer = false
    build_angle_trace_perf_tests = true
    angle_restricted_traces = ["<trace> <version>", ...]
    ```
 
 2. Populate `<angle_traces_dir>/prebuilts/`:
-   - `out/<config>/angle_trace_tests_apk/angle_trace_tests-debug.apk` -> `prebuilts/angle_trace_tests-debug.apk`
+   - Multi-ABI (`x86_64` + `arm64-v8a`) `angle_trace_tests-debug.apk` -> `prebuilts/angle_trace_tests-debug.apk`
    - `out/<config>/gen/trace_list.json` -> `prebuilts/trace_list.json`
    - `src/tests/perf_tests/angle_trace_tests_expectations.txt` -> `prebuilts/angle_trace_tests_expectations.txt`
    - `src/tests/restricted_traces/<trace>/<trace>.json` and `<trace>.angledata.gz` -> `prebuilts/restricted_traces/<trace>/`

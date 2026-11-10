@@ -122,6 +122,7 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     private const val DEVICE_SCREENSHOT_DIR = "$DEVICE_ROOT/screenshots"
     private const val DEVICE_STDOUT = "$DEVICE_ROOT/out.txt"
     private const val GTEST_PASSED = "[  PASSED  ] 1 test."
+    private val SUPPORTED_ABIS = setOf("x86_64", "arm64-v8a")
     private val PERMISSIONS =
       listOf(
         "android.permission.CAMERA",
@@ -144,9 +145,10 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     )
 
     val abiList = shell("getprop ro.product.cpu.abilist").trim()
+    val deviceAbis = abiList.split(",").map { it.trim() }
     Assume.assumeTrue(
-      "The prebuilt angle_trace_tests APK is x86_64 only; the device supports $abiList",
-      abiList.split(",").map { it.trim() }.contains("x86_64"),
+      "The prebuilt angle_trace_tests APK supports $SUPPORTED_ABIS; the device supports $abiList",
+      deviceAbis.any { it in SUPPORTED_ABIS },
     )
 
     Assert.assertTrue(
