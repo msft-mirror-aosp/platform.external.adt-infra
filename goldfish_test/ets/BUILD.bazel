@@ -56,6 +56,7 @@ pkg_files(
         "//ets/java/com/android/tools/e2etests/telnet:pkg",
         "//ets/java/com/android/tools/e2etests/vulkan:pkg",
         "//ets/java/com/android/tools/e2etests/wifi:pkg",
+        "//ets/resizable:pkg",
         "//ets/snapshot:pkg",
         "//ets/ui:pkg",
         "@animation_app//file",

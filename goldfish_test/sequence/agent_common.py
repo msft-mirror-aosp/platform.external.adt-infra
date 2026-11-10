@@ -231,7 +231,7 @@ def ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
                 ]
             )
     if ns.display_dir:
-        for ui_mod in (*_UI_TEST_MODULES, "SnapshotRotationTest"):
+        for ui_mod in (*_UI_TEST_MODULES, "ResizableDisplayTest", "SnapshotRotationTest"):
             ac.tradefed.args.extend(
                 [
                     "--module-arg",
@@ -346,6 +346,7 @@ _SNAPSHOT_UI_TEST_MODULES = (
     "SnapshotRotationTest",
     "SnapshotVersionTest",
     "NamedSnapshotTest",
+    "ResizableDisplayTest",
     "WebGlAquariumUiTest",
     "MapsUiTest",
 )

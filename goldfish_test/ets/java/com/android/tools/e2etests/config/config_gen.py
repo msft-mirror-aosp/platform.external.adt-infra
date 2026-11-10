@@ -46,6 +46,7 @@ ALL_MODULES = [
     "NetsimDaemonTest",
     "NetsimSingleDeviceTest",
     "RecordingTest",
+    "ResizableDisplayTest",
     "ResizableTest",
     "ScreenshotTest",
     "SensorTest",
@@ -72,6 +73,8 @@ EXCLUSIONS = {
         "FoldableDisplayTest": [],
         # Standalone 60-second Vulkan compute stress test; not in presubmit yet.
         "MemtestVulkanTest": [],
+        # Needs a resizable AVD configuration (see //ets/resizable).
+        "ResizableDisplayTest": [],
         # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
         "ResizableTest": [],
         # Not yet implemented on emu-next.
@@ -113,6 +116,8 @@ EXCLUSIONS = {
         "WebGlAquariumUiTest": [],
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
+        # Needs a resizable AVD configuration (see //ets/resizable).
+        "ResizableDisplayTest": [],
         # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
         "ResizableTest": [],
         # Dedicated multi-launch snapshot sequences under //ets/snapshot.
