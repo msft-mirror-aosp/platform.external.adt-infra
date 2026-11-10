@@ -11,17 +11,17 @@ rendering errors in the emulator's graphics stack.
 
 ## Testing Process
 
-1. **Setup**: `AngleTracesTest` installs `prebuilts/angle_trace_tests-debug.apk`,
-   the ANGLE `angle_trace_tests` suite with ANGLE and the trace libraries bundled, grants its
-   permissions and pushes `trace_list.json` and the test expectations to
-   `/sdcard/chromium_tests_root` on the device.
+1. **Setup**: Once per test class run, `AngleTracesTest` installs
+   `prebuilts/angle_trace_tests-debug.apk` (the ANGLE `angle_trace_tests` suite with ANGLE and the
+   trace libraries bundled), grants its permissions, and pushes `trace_list.json` and the test
+   expectations to `/sdcard/chromium_tests_root` on the device.
 
-2. **Replay**: For each trace in `prebuilts/trace_list.json`, it pushes the trace data
-   (`<trace>.json`, `<trace>.angledata.gz`) and runs `TraceTest.<trace>` through `am instrument`
-   with `--use-angle=vulkan --offscreen --max-steps-performed 1 --screenshot-frame 1`. A single
-   frame is replayed into an offscreen framebuffer of the trace's own surface size, so the
-   screenshot doesn't depend on the emulator display size and has no animation. Each trace runs
-   once: a crash is recorded and the next trace runs.
+2. **Replay**: Each trace in `prebuilts/trace_list.json` is an individual JUnit `@Test` method so
+   Tradefed retries only failed traces. For each trace, it pushes the trace data (`<trace>.json`,
+   `<trace>.angledata.gz`) and runs `TraceTest.<trace>` through `am instrument` with
+   `--use-angle=vulkan --offscreen --max-steps-performed 1 --screenshot-frame 1`. A single frame is
+   replayed into an offscreen framebuffer of the trace's own surface size, so the screenshot doesn't
+   depend on the emulator display size and has no animation.
 
 3. **Comparison**: [`FuzzyImageComparator`](../../../../../../../testlib/java/com/android/tools/testlib/image/FuzzyImageComparator.kt)
    compares the screenshot with `golden/angle_vulkan_<trace>.png`. It tolerates the differences
@@ -32,12 +32,12 @@ rendering errors in the emulator's graphics stack.
    - The screenshot fails if more than 1% of all pixels, or more than 25% of the pixels of any
      32x32 block (e.g. a missing sprite), differ.
 
-4. **Results**: The test attaches a summary (`angle_traces_summary`) to the Tradefed results and,
-   for each trace, the `am instrument` command and output (`<trace>_instrumentation`), the replay
-   output (`<trace>_stdout`) and the screenshot (`<trace>_actual`).
-   For screenshots with differing pixels it also attaches a diff image (`<trace>_diff`, the golden
-   image dimmed to gray with the differing pixels in red), and for mismatches the golden image
-   (`<trace>_golden`). The test fails if any trace crashed or didn't match its golden image.
+4. **Results**: For each trace `@Test` method, the test attaches the `am instrument` command and
+   output (`<trace>_instrumentation`), the replay output (`<trace>_stdout`), and the screenshot
+   (`<trace>_actual`) to the Tradefed results. For screenshots with differing pixels it also
+   attaches a diff image (`<trace>_diff`, the golden image dimmed to gray with the differing pixels
+   in red), and for mismatches the golden image (`<trace>_golden`). At class teardown, it logs a
+   summary table across all executed traces and uninstalls the APK.
 
 ## Running the Test
 
