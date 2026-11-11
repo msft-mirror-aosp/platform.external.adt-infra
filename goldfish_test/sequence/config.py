@@ -181,6 +181,11 @@ _KNOWN_FLAGS = {
         help="Path to the extracted image",
         required=True,
     ),
+    "memtest_vulkan_dir": lambda p: p.add_argument(
+        "--memtest_vulkan_dir",
+        type=dir_type,
+        help="Path to the extracted memtest_vulkan archive with ABI subdirectories",
+    ),
     "platform_tools_extract_dir": lambda p: p.add_argument(
         "--platform_tools_extract_dir",
         type=dir_type,

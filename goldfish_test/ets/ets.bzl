@@ -234,6 +234,8 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
     plan_args = [
         "--ets_plan",
         plan,
+        "--memtest_vulkan_dir",
+        "$(rlocationpath @memtest_vulkan//:BUILD.bazel)",
     ] + vulkan_args + select({
         "@platforms//os:linux": [
             "--angle_traces_dir",
@@ -241,7 +243,10 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         ],
         "@platforms//os:macos": [],
     }) + args
-    plan_data = data + vulkan_data + select({
+    plan_data = data + [
+        "@memtest_vulkan//:BUILD.bazel",
+        "@memtest_vulkan//:all_files",
+    ] + vulkan_data + select({
         "@platforms//os:linux": [
             "@angle_traces//:BUILD.bazel",
             "@angle_traces//:all_files",

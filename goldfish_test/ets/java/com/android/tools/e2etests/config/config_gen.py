@@ -41,6 +41,7 @@ ALL_MODULES = [
     "InputTest",
     "LegacyInputTest",
     "MapsUiTest",
+    "MemtestVulkanTest",
     "NamedSnapshotTest",
     "NetsimDaemonTest",
     "NetsimSingleDeviceTest",
@@ -69,6 +70,8 @@ EXCLUSIONS = {
         "WebGlAquariumUiTest": [],
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
+        # Standalone 60-second Vulkan compute stress test; not in presubmit yet.
+        "MemtestVulkanTest": [],
         # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
         "ResizableTest": [],
         # Not yet implemented on emu-next.
@@ -97,6 +100,8 @@ EXCLUSIONS = {
     Kind.EMU_NOW: {
         # The golden images were captured on emu-next with -gpu lavapipe.
         "AngleTracesTest": [],
+        # Standalone 60-second Vulkan compute stress test; not in presubmit yet.
+        "MemtestVulkanTest": [],
         # Exercises the v2 AudioService, which only emu-next implements.
         "AudioTest": [],
         # Tests emu-next's goldfish-events device gating on API < 29.

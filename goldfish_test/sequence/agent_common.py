@@ -245,6 +245,13 @@ def ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
                 f"AngleTracesTest:set-option:angle_traces_dir:{ns.angle_traces_dir}",
             ]
         )
+    if ns.memtest_vulkan_dir:
+        ac.tradefed.args.extend(
+            [
+                "--module-arg",
+                f"MemtestVulkanTest:set-option:memtest_vulkan_dir:{ns.memtest_vulkan_dir}",
+            ]
+        )
     if ns.tradefed_args:
         ac.tradefed.args.extend(ns.tradefed_args.split(","))
     ac.tradefed.args.append("--test-arg")

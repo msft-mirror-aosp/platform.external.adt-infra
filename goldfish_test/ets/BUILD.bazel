@@ -46,6 +46,7 @@ pkg_files(
         "//ets/java/com/android/tools/e2etests/graphics:pkg",
         "//ets/java/com/android/tools/e2etests/input:pkg",
         "//ets/java/com/android/tools/e2etests/input/legacy:pkg",
+        "//ets/java/com/android/tools/e2etests/memtestvulkan:pkg",
         "//ets/java/com/android/tools/e2etests/netsim:pkg",
         "//ets/java/com/android/tools/e2etests/recording:pkg",
         "//ets/java/com/android/tools/e2etests/resizable:pkg",
