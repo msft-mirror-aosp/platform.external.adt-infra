@@ -44,6 +44,7 @@ ALL_MODULES = [
     "NetsimDaemonTest",
     "NetsimSingleDeviceTest",
     "RecordingTest",
+    "ResizableTest",
     "ScreenshotTest",
     "SensorTest",
     "SmsTest",
@@ -67,6 +68,8 @@ EXCLUSIONS = {
         "WebGlAquariumUiTest": [],
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
+        # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
+        "ResizableTest": [],
         # Not yet implemented on emu-next.
         "AccessibilityTest": [],
         "AvdTest": [],
@@ -103,6 +106,8 @@ EXCLUSIONS = {
         "WebGlAquariumUiTest": [],
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
+        # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
+        "ResizableTest": [],
         # Dedicated multi-launch snapshot sequences under //ets/snapshot.
         "AdbEmuSnapshotTest": [],
         "NamedSnapshotTest": [],
