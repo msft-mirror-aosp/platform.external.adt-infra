@@ -358,6 +358,8 @@ def ets_device_test(
         manifest_extra = "",
         extra_apks = None,
         pull_files = False,
+        assets = None,
+        assets_dir = None,
         **kwargs):
     """Creates an ETS Device Test.
 
@@ -376,6 +378,8 @@ def ets_device_test(
         manifest_extra: Extra context to put in the manifest tag of the manifest.
         extra_apks: Optional list of extra apks to install for the test.
         pull_files: If true, pull all test output files from the device.
+        assets: Optional list of asset files to package into the android_binary.
+        assets_dir: Optional directory prefix stripped from assets in the android_binary.
         **kwargs: Additional arguments to pass to the kt_android_library target.
     """
     kt_android_library(
@@ -408,6 +412,8 @@ def ets_device_test(
     android_binary(
         name = name,
         testonly = 1,
+        assets = assets,
+        assets_dir = assets_dir,
         custom_package = package,
         manifest = manifest_file,
         manifest_values = {
