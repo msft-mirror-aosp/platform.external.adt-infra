@@ -117,17 +117,46 @@ _PRESUBMIT_ARGS = select({
 
 # Runs the presubmit ETS plan.
 ets_plan(
-    name = "presubmit",
+    name = "ets_presubmit",
     args = _PRESUBMIT_ARGS,
     plan = "presubmit",
 )
 
-# Runs the presubmit ETS plan in exclusive mode for less contention.
 ets_plan(
-    name = "exclusive_presubmit",
+    name = "ets_boot",
+    args = ["--tradefed_args=-m,BootTest"],
+    plan = "ets",
+)
+
+# Targets to run ETS in exclusive mode for less contention.
+ets_plan(
+    name = "exclusive_ets_presubmit",
     args = _PRESUBMIT_ARGS,
     plan = "presubmit",
     tags = ["exclusive"],
+)
+ets_plan(
+    name = "exclusive_ets_boot",
+    args = ["--tradefed_args=-m,BootTest"],
+    plan = "ets",
+    tags = ["exclusive"],
+)
+
+
+test_suite(
+    name = "presubmit",
+    tests = [
+        ":ets_presubmit_api_37",
+        ":ets_boot_api_36",
+    ],
+)
+
+test_suite(
+    name = "exclusive_presubmit",
+    tests = [
+        ":exclusive_ets_presubmit_api_37",
+        ":exclusive_ets_boot_api_36",
+    ],
 )
 
 # Currently there are no tests specific for the postsubmit. This alias exists so
