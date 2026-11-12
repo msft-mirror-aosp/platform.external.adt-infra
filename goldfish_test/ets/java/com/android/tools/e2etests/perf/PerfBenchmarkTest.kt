@@ -49,7 +49,9 @@ import org.junit.runner.RunWith
  * - WebGL Aquarium (Chrome 1k and 10k fish via Chrome DevTools Protocol)
  *
  * Every test captures host RSS/FD footprint, guest MemAvailable/SurfaceFlinger FDs,
- * `result_Info*` tags, and attaches `perf_metrics.json`.
+ * `result_Info*` tags, and attaches `perf_metrics.json`. Pass
+ * `--module-arg PerfBenchmarkTest:set-option:benchmark_timeout_scale:4.0` to scale benchmark
+ * run and focus timeouts when running on software rendering (`-gpu lavapipe`).
  */
 @RunWith(DeviceJUnit4ClassRunner::class)
 class PerfBenchmarkTest : BaseHostJUnit4Test() {
@@ -81,6 +83,16 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
     description = "Chrome package name used for WebGL Aquarium.",
   )
   private var mChromePackage: String = PerfBenchmarkSupport.DEFAULT_CHROME_PACKAGE
+
+  @Option(
+    name = "benchmark_timeout_scale",
+    description =
+      "Multiplier applied to benchmark run/focus timeouts (e.g. 4.0 for lavapipe software rendering).",
+  )
+  private var mTimeoutScale: Double = 1.0
+
+  private fun scaled(seconds: Long): Long =
+    (seconds * mTimeoutScale).toLong().coerceIn(seconds, seconds * 100L)
 
   @Before
   fun setUpDevice() {
@@ -265,7 +277,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
             timeoutSec = 60,
           )
 
-          val resultZip = waitFor3dMarkResult(filesDir, THREEDMARK_RUN_TIMEOUT_S)
+          val resultZip = waitFor3dMarkResult(filesDir, scaled(THREEDMARK_RUN_TIMEOUT_S))
           PerfBenchmarkSupport.shellQuiet(device, "touch '$dlcMarker'", 20)
           PerfBenchmarkSupport.captureScreenshot(device, logsRule, slug)
 
@@ -499,7 +511,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       PerfBenchmarkSupport.shellChecked(device, "am start -n $GFXBENCH_MAIN_ACTIVITY", 60)
       Assert.assertTrue(
         "GFXBench MainActivity did not come to foreground",
-        PerfBenchmarkSupport.waitForFocus(device, GFXBENCH_PACKAGE, timeoutSec = 90),
+        PerfBenchmarkSupport.waitForFocus(device, GFXBENCH_PACKAGE, timeoutSec = scaled(90L)),
       )
       Thread.sleep(3_000L)
 
@@ -509,7 +521,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       CLog.i("Starting GFXBench: %s", broadcastCmd)
       PerfBenchmarkSupport.shellChecked(device, broadcastCmd, timeoutSec = 30)
 
-      val source = waitForGfxbenchCompletion(resultsDir, testId, GFXBENCH_RUN_TIMEOUT_S)
+      val source = waitForGfxbenchCompletion(resultsDir, testId, scaled(GFXBENCH_RUN_TIMEOUT_S))
       PerfBenchmarkSupport.captureScreenshot(device, logsRule, slug)
 
       val logcat = PerfBenchmarkSupport.logcatDumpQuiet(device)
@@ -675,7 +687,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
 
       val cdp =
         try {
-          Cdp.connect(port = forwardPort, timeoutMs = 90_000L) { target ->
+          Cdp.connect(port = forwardPort, timeoutMs = scaled(90L) * 1000L) { target ->
             target.optString("type") == "page" &&
               target.optString("url").contains("aquarium", ignoreCase = true)
           }
