@@ -5,7 +5,8 @@ load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_test")
 load(
     "//sequence:api_level.bzl",
-    "SUPPORTED_API_LEVELS",
+    "SYSIMG_API_LEVELS",
+    "avd_ini_args_for_api",
     "select_by_os_and_api",
     "sysimg_repo_for_api",
 )
@@ -81,12 +82,13 @@ def _boot_normal_config(args, data, api_level = None):
         linux_fn = lambda api: [
             "--image_extract_dir",
             "$(rlocationpath @%s//:BUILD.bazel)" % sysimg_repo_for_api(api, "x86_64"),
-        ],
+        ] + avd_ini_args_for_api(api),
         macos_fn = lambda api: [
             "--image_extract_dir",
             "$(rlocationpath @%s//:BUILD.bazel)" % sysimg_repo_for_api(api, "arm64-v8a"),
-        ],
+        ] + avd_ini_args_for_api(api),
         api_level = api_level,
+        api_levels = SYSIMG_API_LEVELS,
     )
     ret_data = data + [
         "@goldfish//emulator:release",
@@ -101,6 +103,7 @@ def _boot_normal_config(args, data, api_level = None):
             "@%s//:all_files" % sysimg_repo_for_api(api, "arm64-v8a"),
         ],
         api_level = api_level,
+        api_levels = SYSIMG_API_LEVELS,
     )
     return ret_args, ret_data
 
@@ -127,6 +130,7 @@ def _boot_local_config(args, data):
             "@%s//:BUILD.bazel" % sysimg_repo_for_api(api, "arm64-v8a"),
             "@%s//:all_files" % sysimg_repo_for_api(api, "arm64-v8a"),
         ],
+        api_levels = SYSIMG_API_LEVELS,
     )
     return ret_args, ret_data
 
@@ -141,7 +145,7 @@ def ets_boot_emulator(name, config, args = [], data = [], tags = [], api_level =
         args: Additional arguments to pass to the bazel targets.
         data: Additional data to pass to the bazel targets.
         tags: Additional tags to pass to the bazel targets.
-        api_level: Optional fixed API level (29..37). When None, responds to `--define api_level=<29..37>`.
+        api_level: Optional fixed API level (see SYSIMG_API_LEVELS). When None, responds to `--define api_level=<N>`.
     """
 
     # Normal version which starts an emulator.
@@ -204,7 +208,7 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         args: Additional arguments to pass to the bazel targets.
         data: Additional data to pass to the bazel targets.
         tags: Additional tags to pass to the bazel targets.
-        generate_api_targets: If True, also generates `<name>_api_<29..37>` targets.
+        generate_api_targets: If True, also generates `<name>_api_<N>` targets for each N in SYSIMG_API_LEVELS.
     """
     vulkan_apps = [
         "gears",
@@ -215,14 +219,11 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         "vulkan_samples",
         "vulkancapsviewer",
     ]
-    plan_args = args + [
-        "--ets_plan",
-        plan,
-    ]
+    vulkan_args = []
     vulkan_data = []
     for app in vulkan_apps:
         flag_name = app.replace("-", "_") + "_extract_dir"
-        plan_args.extend([
+        vulkan_args.extend([
             "--" + flag_name,
             "$(rlocationpath @" + app + "//:BUILD.bazel)",
         ])
@@ -230,7 +231,28 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
             "@" + app + "//:BUILD.bazel",
             "@" + app + "//:all_files",
         ])
-    plan_data = data + vulkan_data
+    plan_args = [
+        "--ets_plan",
+        plan,
+        "--memtest_vulkan_dir",
+        "$(rlocationpath @memtest_vulkan//:BUILD.bazel)",
+    ] + vulkan_args + select({
+        "@platforms//os:linux": [
+            "--angle_traces_dir",
+            "$(rlocationpath @angle_traces//:BUILD.bazel)",
+        ],
+        "@platforms//os:macos": [],
+    }) + args
+    plan_data = data + [
+        "@memtest_vulkan//:BUILD.bazel",
+        "@memtest_vulkan//:all_files",
+    ] + vulkan_data + select({
+        "@platforms//os:linux": [
+            "@angle_traces//:BUILD.bazel",
+            "@angle_traces//:all_files",
+        ],
+        "@platforms//os:macos": [],
+    })
     ets_boot_emulator(
         name = name,
         args = plan_args,
@@ -246,7 +268,7 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         tags = tags,
     )
     if generate_api_targets:
-        for api in SUPPORTED_API_LEVELS:
+        for api in SYSIMG_API_LEVELS:
             ets_boot_emulator(
                 name = "%s_api_%d" % (name, api),
                 args = plan_args,
@@ -397,7 +419,7 @@ def ets_device_test(
         custom_package = package,
         manifest = manifest_file,
         manifest_values = {
-            "minSdkVersion": "28",
+            "minSdkVersion": "24",
             "targetSdkVersion": "36",
         },
         deps = [":" + name + "_lib"],

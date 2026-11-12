@@ -138,8 +138,15 @@ class NamedSnapshotTest : BaseHostJUnit4Test() {
 
   private fun rendererDir(name: String): File = snapshotDir(name).resolve("renderer")
 
-  private fun rendererIds(name: String): List<String> =
-    rendererDir(name).list()?.sorted() ?: emptyList()
+  private fun rendererIds(name: String): List<String> {
+    val subEntries = rendererDir(name).list()?.sorted()
+    if (!subEntries.isNullOrEmpty()) {
+      return subEntries
+    }
+    return snapshotDir(name)
+      .list { _, fileName -> fileName.startsWith("gfxstream_") }
+      ?.sorted() ?: emptyList()
+  }
 
   private fun create(name: String): Operation =
     hypervisor

@@ -11,12 +11,15 @@ ets_host_test(
     name = "foldable_display_test",
     srcs = ["FoldableDisplayTest.kt"],
     class_name = "com.android.tools.e2etests.foldable.FoldableDisplayTest",
-    description = "Host test verifying embedded foldable display rendering across fold, unfold, and display power off/on transitions",
+    description = "Host test driving the Android Device Hub UI with screen recording to verify foldable display rendering across fold, unfold, and display power off/on transitions",
     deps = [
         "//deps/proto:aemu_java_grpc",
         "//deps/proto:aemu_java_proto",
         "//ets/java/com/android/tools/e2etests/grpc:host_grpc_lib",
+        "//ets/ui:device_hub_ui_test",
         "//testlib/java/com/android/tools/testlib/emu:discovery",
+        "@aemu//protos/services_v2:hypervisor_service_java_grpc",
+        "@aemu//protos/services_v2:hypervisor_service_java_proto",
         "@grpc-java//api",
         "@grpc-java//context",
         "@grpc-java//protobuf",
@@ -55,13 +58,21 @@ _FOLDABLE_AVD_INI = ",".join([
 _FOLDABLE_ARGS = [
     "--avd_ini",
     _FOLDABLE_AVD_INI,
+    "--device_hub_dir",
+    "$(rlocationpath @goldfish//emulator/launcher:android-device-hub)",
     "--display_dir",
     "$(rlocationpath @local//tools/emulator/testlib/display:ffmpeg_files)",
 ]
 
 _FOLDABLE_DATA = [
+    "@goldfish//emulator/launcher:android-device-hub",
     "@local//tools/emulator/testlib/display:ffmpeg_files",
-]
+] + select({
+    "@platforms//os:linux": [
+        "@local//tools/emulator/testlib/display:xvfb",
+    ],
+    "//conditions:default": [],
+})
 
 ets_plan(
     name = "foldable",

@@ -2,19 +2,19 @@
 
 import argparse
 import os
-import platform
+import sys
 
 from sequence import agent_common
 from sequence import config
 from test_seq.proto import test_sequencer_pb2
 
 
-def _is_legacy_goldfish_image(ns: argparse.Namespace) -> bool:
-    """Returns True when the system image uses legacy Goldfish graphics (API <= 36 without preview codename)."""
+def _read_image_api_level(ns: argparse.Namespace) -> int | None:
+    """Reads `AndroidVersion.ApiLevel` from the system image's `source.properties`."""
     image_dir = getattr(ns, "image_extract_dir", "")
     abi = getattr(ns, "abi", "")
     if not image_dir:
-        return False
+        return None
     candidates = [
         os.path.join(image_dir, abi, "source.properties") if abi else "",
         os.path.join(image_dir, "source.properties"),
@@ -22,58 +22,80 @@ def _is_legacy_goldfish_image(ns: argparse.Namespace) -> bool:
     for prop_path in candidates:
         if not prop_path or not os.path.isfile(prop_path):
             continue
-        api_level = None
-        has_codename = False
         try:
             with open(prop_path, encoding="utf-8", errors="replace") as f:
                 for raw_line in f:
                     line = raw_line.strip()
                     if line.startswith("AndroidVersion.ApiLevel="):
+                        raw_val = line.split("=", 1)[1].strip()
                         try:
-                            api_level = int(line.split("=", 1)[1].strip())
+                            return int(raw_val.split(".", 1)[0])
                         except ValueError:
                             pass
-                    elif line.startswith("AndroidVersion.Codename="):
-                        if line.split("=", 1)[1].strip():
-                            has_codename = True
         except OSError:
             continue
-        if api_level is not None:
-            return api_level <= 36 and not has_codename
-    return False
+    return None
+
+
+def _wait_for_broadcasts(
+    ns: argparse.Namespace, api_level: int | None
+) -> list[test_sequencer_pb2.AgentConfig]:
+    """Waits for teardown broadcasts to flush on API levels that support those `am` commands."""
+    if api_level is None:
+        return []
+    ret = []
+    if api_level >= 34:
+        ret.append(agent_common.adb(ns, ["shell", "am", "wait-for-broadcast-barrier"]))
+    if api_level >= 29:
+        ret.append(
+            agent_common.adb(
+                ns, ["shell", "am", "wait-for-broadcast-idle"], timeout_seconds=180
+            )
+        )
+    return ret
 
 
 def _wait_for_network_connectivity(
-    ns: argparse.Namespace, goldfish_id: str = "goldfish"
-) -> test_sequencer_pb2.AgentConfig:
-    """Ensures guest WiFi is connected and host gateway 10.0.2.2 is reachable (b/571293062)."""
-    return agent_common.adb(
-        ns,
-        [
-            "shell",
-            "svc wifi enable; "
-            "svc data enable; "
-            "for i in $(seq 1 10); do "
-            "if ping -c 1 -W 1 10.0.2.2 >/dev/null 2>&1; then exit 0; fi; "
-            "cmd wifi connect-network AndroidWifi open >/dev/null 2>&1; "
-            "sleep 2; "
-            "done; "
-            "ping -c 1 -W 2 10.0.2.2",
-        ],
-        timeout_seconds=30,
-        goldfish_id=goldfish_id,
-    )
+    ns: argparse.Namespace, api_level: int | None, goldfish_id: str = "goldfish"
+) -> list[test_sequencer_pb2.AgentConfig]:
+    """Ensures guest WiFi is connected and host gateway 10.0.2.2 is reachable on API >= 29."""
+    if api_level is None or api_level < 29:
+        return []
+    return [
+        agent_common.adb(
+            ns,
+            [
+                "shell",
+                "svc wifi enable; "
+                "svc data enable; "
+                "for i in $(seq 1 10); do "
+                "if ping -c 1 -W 1 10.0.2.2 >/dev/null 2>&1; then exit 0; fi; "
+                "cmd wifi connect-network AndroidWifi open >/dev/null 2>&1; "
+                "sleep 2; "
+                "done; "
+                "ping -c 1 -W 2 10.0.2.2",
+            ],
+            timeout_seconds=30,
+            goldfish_id=goldfish_id,
+        )
+    ]
 
 
 def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
     # TODO: b/553593925 Skip snapshots on macOS until the bug is fixed.
     # b/553593925, revert if happens again
     # btw, to trigger a test, bump b to 6: b = 5
-    no_snapshot = _is_legacy_goldfish_image(ns)
     skip_relaunch = bool(ns.skip_snapshot_relaunch)
     # Cold boot pass, then this many {shut down (saves the snapshot), relaunch from the snapshot,
     # pass} rounds, instead of the single ETS_SNAPSHOT pass.
-    relaunch_rounds = 0 if no_snapshot else int(ns.snapshot_relaunch_rounds or 0)
+    relaunch_rounds = int(ns.snapshot_relaunch_rounds or 0)
+    api_level = _read_image_api_level(ns)
+    if api_level is None and getattr(ns, "image_extract_dir", ""):
+        print(
+            "WARNING: could not read AndroidVersion.ApiLevel from source.properties; "
+            "skipping API 29+ broadcast and network wait commands",
+            file=sys.stderr,
+        )
 
     ret = [
         agent_common.goldfish_fetch(ns),
@@ -100,16 +122,6 @@ def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
                     )
                 )
         ret.append(agent_common.goldfish_grpc(ns))
-    elif no_snapshot:
-        ret.extend(
-            [
-                agent_common.junit_xml_result_ets_close(ns),
-                agent_common.junit_xml_result(ns),
-            ]
-        )
-        gf = agent_common.goldfish_grpc(ns)
-        gf.goldfish.args.append("-no-snapshot")
-        ret.append(gf)
     elif skip_relaunch:
         ret.extend(
             [
@@ -220,12 +232,10 @@ def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
                 ],
             ),
             agent_common.adb(ns, ["shell", "am", "kill-all"]),
-            # Ensure all teardown broadcasts have flushed before yielding to the test runner
-            agent_common.adb(ns, ["shell", "am", "wait-for-broadcast-barrier"]),
-            agent_common.adb(
-                ns, ["shell", "am", "wait-for-broadcast-idle"], timeout_seconds=180
-            ),
-            _wait_for_network_connectivity(ns, goldfish_id="goldfish"),
+        ]
+        + _wait_for_broadcasts(ns, api_level)
+        + _wait_for_network_connectivity(ns, api_level, goldfish_id="goldfish")
+        + [
             (
                 agent_common.ets_cold_boot_phase(ns)
                 if relaunch_rounds
@@ -236,15 +246,13 @@ def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
     )
     if relaunch_rounds:
         for r in range(1, relaunch_rounds + 1):
+            ret.append(agent_common.goldfish_load_phase(ns, r))
             ret.extend(
-                [
-                    agent_common.goldfish_load_phase(ns, r),
-                    _wait_for_network_connectivity(
-                        ns, goldfish_id=agent_common.goldfish_load_id(r)
-                    ),
-                    agent_common.ets_load_phase(ns, r),
-                ]
+                _wait_for_network_connectivity(
+                    ns, api_level, goldfish_id=agent_common.goldfish_load_id(r)
+                )
             )
+            ret.append(agent_common.ets_load_phase(ns, r))
             if r < relaunch_rounds:
                 ret.append(
                     agent_common.ets_close(
@@ -253,14 +261,14 @@ def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
                         goldfish_id=agent_common.goldfish_load_id(r),
                     )
                 )
-    elif not no_snapshot and not skip_relaunch:
+    elif not skip_relaunch:
+        ret.append(agent_common.goldfish_load_snapshot_grpc(ns))
         ret.extend(
-            [
-                agent_common.goldfish_load_snapshot_grpc(ns),
-                _wait_for_network_connectivity(ns, goldfish_id="goldfish_snapshot"),
-                agent_common.ets_snapshot(ns),
-            ]
+            _wait_for_network_connectivity(
+                ns, api_level, goldfish_id="goldfish_snapshot"
+            )
         )
+        ret.append(agent_common.ets_snapshot(ns))
     return ret
 
 

@@ -20,13 +20,16 @@ class Kind(enum.Enum):
 
 
 ALL_MODULES = [
+    "AccessibilityTest",
     "AdbEmuSnapshotTest",
     "AdbPushPullTest",
     "AdbScreenCapTest",
+    "AngleTracesTest",
     "AudioTest",
     "AvdTest",
     "BatteryTest",
     "BootTest",
+    "BrightnessTest",
     "CallTest",
     "ClipboardTest",
     "ConnectivityTest",
@@ -36,14 +39,19 @@ ALL_MODULES = [
     "DisplayNameTest",
     "FoldableDisplayTest",
     "InputTest",
+    "LegacyInputTest",
     "MapsUiTest",
+    "MemtestVulkanTest",
     "NamedSnapshotTest",
     "NetsimDaemonTest",
     "NetsimSingleDeviceTest",
+    "RecordingTest",
+    "ResizableTest",
     "ScreenshotTest",
     "SensorTest",
     "SmsTest",
     "SnapshotTest",
+    "SnapshotRotationTest",
     "SnapshotUiTest",
     "SnapshotVersionTest",
     "TelnetTest",
@@ -62,23 +70,42 @@ EXCLUSIONS = {
         "WebGlAquariumUiTest": [],
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
+        # Standalone 60-second Vulkan compute stress test; not in presubmit yet.
+        "MemtestVulkanTest": [],
+        # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
+        "ResizableTest": [],
         # Not yet implemented on emu-next.
+        "AccessibilityTest": [],
         "AvdTest": [],
+        "BrightnessTest": [],
         "CallTest": [],
         # Failing on emu-next.
         "ControlKeysTest": [
             "com.android.tools.e2etests.events.ControlKeysTest#screenshot"
         ],
-        # Not yet implemented on emu-next.
-        "SnapshotTest": [],
+        # Auto-stop after time limit is not yet supported on emu-next.
+        "RecordingTest": [
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordingDuration",
+        ],
+        # SnapshotTest#snapshotTraceFileSet checks snapshot.trace, which emu-next does not write.
+        "SnapshotTest": [
+            "com.android.tools.e2etests.snapshot.SnapshotTest#snapshotTraceFileSet"
+        ],
         # Dedicated multi-launch snapshot sequences under //ets/snapshot.
         "AdbEmuSnapshotTest": [],
         "NamedSnapshotTest": [],
+        "SnapshotRotationTest": [],
         "SnapshotVersionTest": [],
     },
     Kind.EMU_NOW: {
+        # The golden images were captured on emu-next with -gpu lavapipe.
+        "AngleTracesTest": [],
+        # Standalone 60-second Vulkan compute stress test; not in presubmit yet.
+        "MemtestVulkanTest": [],
         # Exercises the v2 AudioService, which only emu-next implements.
         "AudioTest": [],
+        # Tests emu-next's goldfish-events device gating on API < 29.
+        "LegacyInputTest": [],
         # Needs an X display to run the Electron UI, which CI bots lack.
         "DeviceHubUiTest": [],
         "MapsUiTest": [],
@@ -86,9 +113,12 @@ EXCLUSIONS = {
         "WebGlAquariumUiTest": [],
         # Needs a foldable AVD configuration (see //ets/foldable).
         "FoldableDisplayTest": [],
+        # Needs a resizable AVD configuration (see //ets/java/com/android/tools/e2etests/resizable).
+        "ResizableTest": [],
         # Dedicated multi-launch snapshot sequences under //ets/snapshot.
         "AdbEmuSnapshotTest": [],
         "NamedSnapshotTest": [],
+        "SnapshotRotationTest": [],
         "SnapshotVersionTest": [],
         # These tests experience timeouts.
         "CallTest": [
@@ -96,6 +126,16 @@ EXCLUSIONS = {
             "com.android.tools.e2etests.call.CallTest#disconnectCall",
             "com.android.tools.e2etests.call.CallTest#takeCallOffHold",
             "com.android.tools.e2etests.call.CallTest#placeCallOnHold",
+        ],
+        # Only recording over telnet is supported on emu-now.
+        "RecordingTest": [
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordingDuration",
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordSendsEvent",
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordsVideo",
+            "com.android.tools.e2etests.recording.RecordingTest#canOnlyRecordOnce",
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordsVideoInWebm",
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordingDuration",
+            "com.android.tools.e2etests.recording.RecordingTest#screenRecordsWithDifferentOrientations",
         ],
     },
 }
@@ -118,6 +158,7 @@ EXCLUSIONS[Kind.EMU_NOW_NO_DEQP] = EXCLUSIONS[Kind.EMU_NOW] | {
         "com.android.tools.e2etests.vulkan.VulkanAppTest#testRunVulkanSamplesSwapchainImages",
         "com.android.tools.e2etests.vulkan.VulkanAppTest#testRunVulkanSamplesSubpasses",
         "com.android.tools.e2etests.vulkan.VulkanAppTest#vulkanLavapipe",
+        "com.android.tools.e2etests.vulkan.VulkanAppTest#vulkanLegacyApiGating",
     ],
 }
 

@@ -1,0 +1,87 @@
+diff --git a/src/main.rs b/src/main.rs
+index 5b8f260..373d4a8 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -576,8 +576,10 @@ fn try_fill_default_mem_budget<Writer: std::io::Write>(
+         if budget > 0 {
+             heap_free = min(heap_free, budget);
+         }
+-        if selected_device.physical_props.device_type != vk::PhysicalDeviceType::DISCRETE_GPU {
+-            // for non-descrete GPUs consult the system free memory
++        if selected_device.physical_props.device_type != vk::PhysicalDeviceType::DISCRETE_GPU
++            || cfg!(target_os = "android")
++        {
++            // for non-descrete GPUs (and Android devices/VMs) consult the system free memory
+             if let Some(ram_budget) = ram::budget() {
+                 heap_free = min(heap_free, ram_budget as i64);
+             }
+@@ -863,12 +865,26 @@ fn test_device<Writer: std::io::Write>(
+             Err(err) => last_err = err,
+             Ok(some_memory) => {
+                 test_memory = Some(some_memory);
+-                test_window_count = allocation_size / TEST_WINDOW_MAX_SIZE
+-                    + i64::from(allocation_size % TEST_WINDOW_MAX_SIZE != 0);
++                let max_storage_range = (physical_props.limits.max_storage_buffer_range as i64)
++                    - (physical_props.limits.max_storage_buffer_range as i64)
++                        % TEST_WINDOW_SIZE_GRANULARITY;
++                let effective_window_max_size = if max_storage_range >= TEST_WINDOW_SIZE_GRANULARITY
++                {
++                    min(TEST_WINDOW_MAX_SIZE, max_storage_range)
++                } else {
++                    TEST_WINDOW_MAX_SIZE
++                };
++                let usable_allocation =
++                    allocation_size - allocation_size % TEST_WINDOW_SIZE_GRANULARITY;
++                test_window_count = usable_allocation / effective_window_max_size
++                    + i64::from(usable_allocation % effective_window_max_size != 0);
+                 test_window_count = max(test_window_count, 2); //at least 2 windows: for testing rereads and rws
+-                test_window_size = allocation_size / test_window_count;
++                test_window_size = usable_allocation / test_window_count;
+                 test_window_size =
+                     test_window_size - test_window_size % TEST_WINDOW_SIZE_GRANULARITY;
++                if test_window_size > 0 {
++                    test_window_count = usable_allocation / test_window_size;
++                }
+                 let test_data_size = test_window_size * test_window_count;
+ 
+                 match unsafe {
+@@ -1663,9 +1679,13 @@ fn test_selected_label<Writer: std::io::Write>(
+                                 }
+                                 match exit_status.code() {
+                                     None => {
+-                                        return Err(
+-                                            "Exit code of test process not available".into()
+-                                        );
++                                        if !parent_close_requested {
++                                            mode = SubprocessMode::FailedRetryLowerMemory;
++                                        } else {
++                                            return Err(
++                                                "Exit code of test process not available".into()
++                                            );
++                                        }
+                                     }
+                                     Some(subprocess_code) => {
+                                         main_code = subprocess_code as u8;
+diff --git a/src/ram.rs b/src/ram.rs
+index 6934579..8511a6c 100644
+--- a/src/ram.rs
++++ b/src/ram.rs
+@@ -1,5 +1,18 @@
+ pub const POINTER_HEX_PRINT_WIDTH: usize = size_of::<usize>() * 2;
+ 
++#[cfg(any(target_os = "linux", target_os = "android"))]
++pub fn budget() -> Option<usize> {
++    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
++    for line in meminfo.lines() {
++        if let Some(rest) = line.strip_prefix("MemAvailable:") {
++            let kb: usize = rest.split_whitespace().next()?.parse().ok()?;
++            return kb.checked_mul(1024);
++        }
++    }
++    None
++}
++
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
+ pub fn budget() -> Option<usize> {
+     None
+ }

@@ -21,7 +21,8 @@ def path_type(value: str) -> str:
 
 
 def dir_type(value: str) -> str:
-    return os.path.dirname(path_type(value))
+    resolved = value if os.path.isabs(value) else path_type(value)
+    return resolved if os.path.isdir(resolved) else os.path.dirname(resolved)
 
 
 def symlink_dir_type(value: str) -> str:
@@ -79,10 +80,17 @@ _KNOWN_FLAGS = {
     "abi": lambda p: p.add_argument(
         "--abi", help="ABI to run the tests as", required=True
     ),
+    "angle_traces_dir": lambda p: p.add_argument(
+        "--angle_traces_dir",
+        type=dir_type,
+        help="Path to the extracted ANGLE traces archive with prebuilts/ and golden/",
+    ),
     "avd_ini": lambda p: p.add_argument(
         "--avd_ini",
-        default="",
-        help="Extra AVD config.ini entries (comma-separated key=value), e.g. hw.lcd.width=1080",
+        action="append",
+        default=[],
+        help="Extra AVD config.ini entries (comma-separated key=value), e.g. hw.lcd.width=1080."
+        " May be repeated; all occurrences are applied in order.",
     ),
     "build_tools_extract_dir": lambda p: p.add_argument(
         "--build_tools_extract_dir",
@@ -172,6 +180,11 @@ _KNOWN_FLAGS = {
         type=dir_type,
         help="Path to the extracted image",
         required=True,
+    ),
+    "memtest_vulkan_dir": lambda p: p.add_argument(
+        "--memtest_vulkan_dir",
+        type=dir_type,
+        help="Path to the extracted memtest_vulkan archive with ABI subdirectories",
     ),
     "platform_tools_extract_dir": lambda p: p.add_argument(
         "--platform_tools_extract_dir",

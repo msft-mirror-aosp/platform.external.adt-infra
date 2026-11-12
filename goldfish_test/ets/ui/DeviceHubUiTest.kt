@@ -85,6 +85,7 @@ open class UiTestBase : BaseHostJUnit4Test() {
   private var mHub: Process? = null
   @Volatile private var mCdp: Cdp? = null
   private var mHubLog: File? = null
+  private var mHubUserDataDir: File? = null
 
   @Before
   fun launchDeviceHub() {
@@ -391,20 +392,26 @@ open class UiTestBase : BaseHostJUnit4Test() {
     val port = ServerSocket(0).use { it.localPort }
     val serial = getDevice().getSerialNumber()
     mHubLog = Files.createTempFile("device-hub", ".log").toFile()
+    val userDataDir = Files.createTempDirectory("device-hub-userdata").toFile()
+    mHubUserDataDir = userDataDir
     val cmd =
       listOf(
         exe!!.path,
         "--emulator",
         "--protocol=$mProtocol",
-        "-s",
-        serial,
+        "--device=$serial",
         "--no-sandbox",
+        "--disable-gpu",
         "--disable-dev-shm-usage",
+        "--user-data-dir=${userDataDir.absolutePath}",
         "--remote-debugging-port=$port",
       )
     CLog.i("%s: launching %s", TAG, cmd.joinToString(" "))
     val pb = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(mHubLog)
     val env = pb.environment()
+    findDiscoveryFile(serial)?.parentFile?.let {
+      env["ANDROID_EMULATOR_DISCOVERY_DIR"] = it.absolutePath
+    }
     mDisplay?.let { env["DISPLAY"] = it }
     if (mDisplayDir.isNotEmpty()) {
       val libDir = File(mDisplayDir, "lib")
@@ -434,11 +441,17 @@ open class UiTestBase : BaseHostJUnit4Test() {
   protected fun stopDeviceHub() {
     runCatching { mCdp?.close() }
     mCdp = null
-    mHub?.let {
-      it.destroy()
-      if (!it.waitFor(10, TimeUnit.SECONDS)) it.destroyForcibly()
+    mHub?.let { proc ->
+      proc.descendants().forEach { it.destroy() }
+      proc.destroy()
+      if (!proc.waitFor(10, TimeUnit.SECONDS)) {
+        proc.descendants().forEach { it.destroyForcibly() }
+        proc.destroyForcibly()
+      }
     }
     mHub = null
+    mHubUserDataDir?.deleteRecursively()
+    mHubUserDataDir = null
     mHubLog?.let {
       if (it.exists()) {
         mLogs.addTestLog(
@@ -476,28 +489,49 @@ open class UiTestBase : BaseHostJUnit4Test() {
     return launcherDir?.let { findExecutableIn(File(it)) }
   }
 
+  protected fun readDiscoveryMap(file: File): Map<String, String> =
+    file
+      .readLines()
+      .filter { "=" in it && !it.trim().startsWith(";") }
+      .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+
+  /**
+   * Locates the running emulator's `pid_*.ini` discovery file across Linux, macOS, and Windows,
+   * including environments where `XDG_RUNTIME_DIR` was not propagated into Tradefed.
+   */
   protected fun findDiscoveryFile(serial: String): File? {
     findEmulator(serial)?.discoveryPath?.toFile()?.takeIf { it.exists() }?.let { return it }
-    if (!isLinux()) return null
-    val uid =
-      runCatching { com.sun.security.auth.module.UnixSystem().getUid() }.getOrNull() ?: return null
     val port = serial.removePrefix("emulator-")
-    return File("/run/user/$uid/avd/running")
-      .listFiles { f -> f.name.startsWith("pid_") && f.name.endsWith(".ini") }
-      ?.firstOrNull { f ->
-        f.readLines()
-          .filter { "=" in it }
-          .associate { it.substringBefore("=") to it.substringAfter("=") }["port.serial"] == port
+    val dirs = mutableListOf<File>()
+    System.getenv("XDG_RUNTIME_DIR")
+      ?.takeIf { it.isNotEmpty() }
+      ?.let { dirs.add(File(it, "avd/running")) }
+    if (isLinux()) {
+      runCatching { com.sun.security.auth.module.UnixSystem().getUid() }
+        .getOrNull()
+        ?.let { dirs.add(File("/run/user/$it/avd/running")) }
+    }
+    System.getenv("LOCALAPPDATA")
+      ?.takeIf { it.isNotEmpty() }
+      ?.let { dirs.add(File(it, "Temp/avd/running")) }
+    System.getProperty("user.home")
+      ?.takeIf { it.isNotEmpty() }
+      ?.let { home ->
+        dirs.add(File(home, "Library/Caches/TemporaryItems/avd/running"))
+        dirs.add(File(home, ".android/avd/running"))
+        dirs.add(File(home, "AppData/Local/Temp/avd/running"))
       }
+    for (dir in dirs) {
+      val files =
+        dir.listFiles { f -> f.name.startsWith("pid_") && f.name.endsWith(".ini") } ?: continue
+      files.firstOrNull { readDiscoveryMap(it)["port.serial"] == port }?.let { return it }
+    }
+    return null
   }
 
-  /** XDG_RUNTIME_DIR is not always propagated to tradefed; scan /run/user/<uid> directly. */
   private fun launcherDirFromRunDir(serial: String): String? {
     val file = findDiscoveryFile(serial) ?: return null
-    return file
-      .readLines()
-      .filter { "=" in it }
-      .associate { it.substringBefore("=") to it.substringAfter("=") }["launcher.dir"]
+    return readDiscoveryMap(file)["launcher.dir"]
   }
 
   protected fun displayBounds(): JSONObject {

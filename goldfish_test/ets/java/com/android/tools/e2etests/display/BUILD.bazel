@@ -3,9 +3,26 @@ load("//ets:ets.bzl", "ets_device_test", "ets_host_test", "ets_pkg")
 ets_pkg(
     name = "pkg",
     srcs = [
+        ":BrightnessTest.apk",
+        ":BrightnessTest_config",
         ":ScreenshotTest.apk",
         ":ScreenshotTest_config",
         ":adb_screen_cap_test_config",
+    ],
+)
+
+ets_device_test(
+    name = "BrightnessTest",
+    srcs = ["BrightnessTest.kt"],
+    description = "Tests related to the emulator brightness",
+    package = "com.android.tools.e2etests.display",
+    deps = [
+        "//deps/proto:aemu_java_grpc_lite",
+        "//ets/java/com/android/tools/e2etests/grpc:grpc_lib",
+        "//testlib/java/com/android/tools/testlib/emu:eventually",
+        "@maven//:androidx_test_core",
+        "@maven//:androidx_test_runner",
+        "@maven//:com_google_testparameterinjector_test_parameter_injector",
     ],
 )
 
