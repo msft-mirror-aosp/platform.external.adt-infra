@@ -45,6 +45,7 @@ ALL_MODULES = [
     "NamedSnapshotTest",
     "NetsimDaemonTest",
     "NetsimSingleDeviceTest",
+    "PerfBenchmarkTest",
     "RecordingTest",
     "ResizableDisplayTest",
     "ResizableTest",
@@ -99,6 +100,8 @@ EXCLUSIONS = {
         "NamedSnapshotTest": [],
         "SnapshotRotationTest": [],
         "SnapshotVersionTest": [],
+        # Long-running graphics performance benchmarks (require external app bundles/keys).
+        "PerfBenchmarkTest": [],
     },
     Kind.EMU_NOW: {
         # The golden images were captured on emu-next with -gpu lavapipe.
@@ -142,6 +145,7 @@ EXCLUSIONS = {
             "com.android.tools.e2etests.recording.RecordingTest#screenRecordingDuration",
             "com.android.tools.e2etests.recording.RecordingTest#screenRecordsWithDifferentOrientations",
         ],
+        "PerfBenchmarkTest": [],
     },
 }
 

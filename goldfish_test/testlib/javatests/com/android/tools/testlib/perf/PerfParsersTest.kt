@@ -1,0 +1,567 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.android.tools.testlib.perf
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PerfParsersTest {
+  @Rule @JvmField val tempFolder = TemporaryFolder()
+
+  private val gfxbenchDoc =
+    """
+    {
+      "results": [
+        {
+          "test_id": "vulkan_5_high",
+          "score": 285.7556519046144,
+          "unit": "frames",
+          "status": "OK",
+          "error_string": "",
+          "load_time": 73810,
+          "measured_time": 64580,
+          "elapsed_time": 64580,
+          "gfx_result": {"fps": 4.444100340662744, "frame_count": 287}
+        }
+      ]
+    }
+    """
+      .trimIndent()
+
+  private val gfxbenchLogcat =
+    "--------- beginning of main\n" +
+      "11-10 13:01:00.000  1234  1234 I ActivityManager: noise\n" +
+      gfxbenchDoc.lines().joinToString("\n") { line ->
+        "11-10 13:01:02.345  4321  4321 I _logcat_: $line"
+      } +
+      "\n11-10 13:01:03.000  4321  4321 I TestSession: net.kishonti.testfw.ACTION_TFW_RESULT\n"
+
+  private val resultXml =
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <benchmark>
+      <results>
+        <result>
+          <mobileSystemInfo_deviceOs_osType>UNKNOWN</mobileSystemInfo_deviceOs_osType>
+          <passIndex>-1</passIndex>
+          <benchmarkRunId>ecdf9f02-d7ee-4890-83d5-8c59f46c3cd7</benchmarkRunId>
+          <WildLifePerformance3DMarkScore>500</WildLifePerformance3DMarkScore>
+        </result>
+        <result>
+          <mobileSystemInfo_deviceOs_osType>UNKNOWN</mobileSystemInfo_deviceOs_osType>
+          <benchmarkRunId>ecdf9f02-d7ee-4890-83d5-8c59f46c3cd7</benchmarkRunId>
+          <WildLifePerformance3DMarkScoreForPass>500</WildLifePerformance3DMarkScoreForPass>
+          <WildLifePerformanceGraphicsTest1>2.99</WildLifePerformanceGraphicsTest1>
+        </result>
+      </results>
+    </benchmark>
+    """
+      .trimIndent()
+
+  private val arielleXml =
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <benchmark>
+      <product>dma</product>
+      <sets>
+        <set>
+          <name>WildLifeGt1P</name>
+          <workloads>
+            <workload>
+              <results>
+                <result pass_index="0">
+                  <primary_result result_type="WildLifeGt1P" unit="fps">2.994706</primary_result>
+                  <status code="0"/>
+                </result>
+              </results>
+            </workload>
+          </workloads>
+        </set>
+      </sets>
+      <results>
+        <result pass_index="0">
+          <name>WildLifeOverallScorePForPass</name>
+          <value unit="">500.0</value>
+          <status code="0">OK</status>
+        </result>
+        <result pass_index="-1">
+          <name>WildLifeOverallScoreP</name>
+          <value unit="">500.0</value>
+          <status code="0">OK</status>
+        </result>
+      </results>
+      <execution_state fsm_state="BENCHMARK_COMPLETED"/>
+    </benchmark>
+    """
+      .trimIndent()
+
+  // -------------------------------------------------------------------------
+  // Naming & numbers
+  // -------------------------------------------------------------------------
+
+  @Test
+  fun camelCaseAndMetricName() {
+    assertEquals("Vulkan5HighOff", PerfParsers.camelCase("vulkan_5_high_off"))
+    assertEquals("WildLife", PerfParsers.camelCase("WildLife"))
+    assertEquals("3DMarkWildLifeUnlimited", PerfParsers.camelCase("3DMark_WildLifeUnlimited"))
+    assertEquals(
+      "result_GfxbenchVulkan5High",
+      PerfParsers.metricName("gfxbench", "vulkan_5_high"),
+    )
+  }
+
+  @Test
+  fun toNumberHandlesVariousInputs() {
+    assertEquals(1L, PerfParsers.toNumber(true))
+    assertEquals(0L, PerfParsers.toNumber(false))
+    assertEquals(42L, PerfParsers.toNumber(" 42 "))
+    assertEquals(12345L, PerfParsers.toNumber("12,345"))
+    assertEquals(3.5, PerfParsers.toNumber("3.5"))
+    assertNull(PerfParsers.toNumber(""))
+    assertNull(PerfParsers.toNumber("abc"))
+    assertNull(PerfParsers.toNumber("NaN"))
+    assertNull(PerfParsers.toNumber("Infinity"))
+    assertNull(PerfParsers.toNumber(null))
+  }
+
+  // -------------------------------------------------------------------------
+  // GFXBench
+  // -------------------------------------------------------------------------
+
+  @Test
+  fun gfxbenchResultsJsonAndMetrics() {
+    val jsonFile = tempFolder.newFile("vulkan_5_high.json").toPath()
+    Files.writeString(jsonFile, gfxbenchDoc, StandardCharsets.UTF_8)
+
+    val results = PerfParsers.parseGfxbenchResultsJson(jsonFile)
+    assertEquals(1, results.size)
+    val r = results[0]
+    assertEquals("vulkan_5_high", r.testId)
+    assertEquals("OK", r.status)
+    assertEquals("", r.errorString)
+    assertEquals(285.7556519046144, r.score!!.toDouble(), 1e-6)
+    assertEquals(4.444100340662744, r.fps!!, 1e-6)
+    assertEquals(287L, r.frameCount)
+    assertEquals(73810L, r.loadTimeMs)
+    assertEquals(64580L, r.measuredTimeMs)
+    assertEquals(64580L, r.elapsedTimeMs)
+
+    val metrics = PerfParsers.gfxbenchMetrics(results, "vulkan_5_high")
+    assertEquals(
+      setOf(
+        "result_GfxbenchVulkan5HighScore",
+        "result_GfxbenchVulkan5HighFps",
+        "result_GfxbenchVulkan5HighFrames",
+        "result_GfxbenchVulkan5HighLoadTimeMs",
+        "result_GfxbenchVulkan5HighMeasuredTimeMs",
+        "result_GfxbenchVulkan5HighElapsedTimeMs",
+      ),
+      metrics.keys,
+    )
+    assertEquals(285.76, metrics.getValue("result_GfxbenchVulkan5HighScore").toDouble(), 0.01)
+    assertEquals(4.44, metrics.getValue("result_GfxbenchVulkan5HighFps").toDouble(), 0.01)
+    assertEquals(287L, metrics.getValue("result_GfxbenchVulkan5HighFrames"))
+    assertEquals(73810L, metrics.getValue("result_GfxbenchVulkan5HighLoadTimeMs"))
+  }
+
+  @Test
+  fun gfxbenchLogcatJsonPicksLastCompleteDocument() {
+    val truncated =
+      "11-10 13:00:00.000 1 1 I _logcat_: {\"results\": [{\"test_id\": \"vulkan_5_high\",\n"
+    val results = PerfParsers.parseGfxbenchLogcat(truncated + gfxbenchLogcat)
+    assertEquals(1, results.size)
+    assertEquals(287L, results[0].frameCount)
+  }
+
+  @Test
+  fun gfxbenchLogcatWithoutDump() {
+    assertNull(PerfParsers.gfxbenchLogcatJson("11-10 I foo: bar\n"))
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.parseGfxbenchLogcat("nothing here")
+    }
+  }
+
+  @Test
+  fun gfxbenchTfwResultActionDetectionAndPayload() {
+    val adbdEcho =
+      "11-10 14:30:01.000   411   411 I adbd    : adbd service requested " +
+        "'shell,v2,raw:logcat -d | grep -F -c net.kishonti.testfw.ACTION_TFW_RESULT'"
+    assertFalse(PerfParsers.hasGfxbenchTfwResult(adbdEcho))
+    assertTrue(PerfParsers.hasGfxbenchTfwResult("$adbdEcho\n$gfxbenchLogcat"))
+
+    val inlinePayload =
+      "11-10 14:33:10.000  5555  5555 I TestSession: ${PerfParsers.TFW_RESULT_ACTION} " +
+        """extra={"results":[{"test_id":"vulkan_5_normal","status":"OK","score":410,"load_time":5000,"gfx_result":{"fps":6.2,"frame_count":410}}]}"""
+    val parsed = PerfParsers.parseGfxbenchTfwResultLogcat("$adbdEcho\n$inlinePayload")
+    assertEquals("vulkan_5_normal", parsed[0].testId)
+    assertEquals(410L, parsed[0].score)
+    assertEquals(6.2, parsed[0].fps!!, 1e-6)
+  }
+
+  @Test
+  fun gfxbenchFailedStatusOrInvalidJsonThrows() {
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.parseGfxbenchResults("not json")
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.parseGfxbenchResults("{}")
+    }
+    val failed =
+      PerfParsers.parseGfxbenchResults(
+        """{"results":[{"test_id":"vulkan_5_high","status":"FAILED","error_string":"boom"}]}"""
+      )
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.gfxbenchMetrics(failed, "vulkan_5_high")
+    }
+    val errored =
+      PerfParsers.parseGfxbenchResults(
+        """{"results":[{"test_id":"vulkan_5_high","status":"OK","score":1,"error_string":"init failed"}]}"""
+      )
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.gfxbenchMetrics(errored, "vulkan_5_high")
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.gfxbenchMetrics(emptyList(), "vulkan_5_high")
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 3DMark & Secret redaction
+  // -------------------------------------------------------------------------
+
+  @Test
+  fun threeDMarkResultXmlTagAsNameSchema() {
+    val parsed = PerfParsers.parse3dmarkResultXml(resultXml)
+    assertEquals(
+      mapOf(
+        "WildLifePerformance3DMarkScore" to 500L,
+        "WildLifePerformance3DMarkScoreForPass" to 500L,
+      ),
+      parsed.scores,
+    )
+    assertEquals(mapOf("WildLifePerformanceGraphicsTest1" to 2.99), parsed.fps)
+    assertTrue(parsed.failed.isEmpty())
+    assertNull(parsed.fsmState)
+
+    val metrics = PerfParsers.threeDMarkMetrics(parsed, "WildLife")
+    assertEquals(
+      mapOf(
+        "result_3DMarkWildLifeScore" to 500L,
+        "result_3DMarkWildLifeFps" to 2.99,
+      ),
+      metrics,
+    )
+  }
+
+  @Test
+  fun threeDMarkArielleXmlAndMerge() {
+    val arielle = PerfParsers.parse3dmarkResultXml(arielleXml)
+    assertEquals("BENCHMARK_COMPLETED", arielle.fsmState)
+    assertTrue(arielle.failed.isEmpty())
+    assertEquals(500.0, arielle.scores.getValue("WildLifeOverallScoreP").toDouble(), 1e-6)
+    assertEquals(2.994706, arielle.fps.getValue("WildLifeGt1P"), 1e-6)
+
+    val result = PerfParsers.parse3dmarkResultXml(resultXml)
+    val merged = PerfParsers.merge3dmarkResults(arielle, result)
+    val metrics = PerfParsers.threeDMarkMetrics(merged, "WildLife")
+    // Result.xml's 3DMarkScore wins for score; Arielle's Gt1P wins for fps.
+    assertEquals(500L, metrics.getValue("result_3DMarkWildLifeScore"))
+    assertEquals(2.994706, metrics.getValue("result_3DMarkWildLifeFps").toDouble(), 1e-6)
+  }
+
+  @Test
+  fun threeDMarkSubtestScoresAndFailures() {
+    val withSubtests =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <benchmark>
+        <results>
+          <result>
+            <name>WildLifeScore</name>
+            <value>1234</value>
+            <status code="0">OK</status>
+            <primary_result unit="fps">7.4</primary_result>
+          </result>
+          <result>
+            <name>WildLifeGt1Score</name>
+            <value>1230</value>
+            <status code="0">OK</status>
+          </result>
+        </results>
+      </benchmark>
+      """
+        .trimIndent()
+    val metrics = PerfParsers.threeDMarkMetrics(PerfParsers.parse3dmarkResultXml(withSubtests), "WildLife")
+    assertEquals(1234L, metrics["result_3DMarkWildLifeScore"])
+    assertEquals(7.4, metrics["result_3DMarkWildLifeFps"])
+    assertEquals(1230L, metrics["result_3DMarkWildLifeWildLifeGt1Score"])
+
+    val badStatus = PerfParsers.parse3dmarkResultXml(arielleXml.replace("<status code=\"0\"/>", "<status code=\"2\"/>"))
+    assertEquals(listOf("WildLifeGt1P"), badStatus.failed)
+
+    val badFsm = PerfParsers.parse3dmarkResultXml(arielleXml.replace("BENCHMARK_COMPLETED", "BENCHMARK_FAILED"))
+    assertEquals(listOf("fsm_state=BENCHMARK_FAILED"), badFsm.failed)
+
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.parse3dmarkResultXml("<benchmark><results/></benchmark>")
+    }
+  }
+
+  @Test
+  fun threeDMarkXmlRejectsDoctypeXxe() {
+    val xxe =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE benchmark [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+      <benchmark><results><result><name>Score</name><value>1</value></result></results></benchmark>
+      """
+        .trimIndent()
+    assertThrows(Exception::class.java) {
+      PerfParsers.parse3dmarkResultXml(xxe)
+    }
+  }
+
+  @Test
+  fun xmlEscapingSecretRedactionAndInjection() {
+    assertEquals("&lt;a&amp;b&gt;&quot;&apos;", PerfParsers.escapeXml("<a&b>\"'"))
+
+    val vendor =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <benchmark>
+        <product>dma</product>
+        <settings>
+          <setting><name>license_key</name><value><!-- PUT YOUR LICENSE KEY HERE --></value></setting>
+        </settings>
+      </benchmark>
+      """
+        .trimIndent()
+    val secret = "3DA-PRO-SECRET-1234"
+    val patched = PerfParsers.injectLicenseKey(vendor, secret)
+    assertTrue(patched.contains("<value>$secret</value>"))
+    assertFalse(patched.contains("PUT YOUR LICENSE KEY HERE"))
+
+    val masked = PerfParsers.redactSecret("am start -e key $secret\n$patched", secret)
+    assertFalse(secret in masked)
+    assertTrue("***" in masked)
+
+    // Masks even when explicit secret is null/unknown.
+    val maskedUnknown = PerfParsers.redactSecret(patched, null)
+    assertFalse(secret in maskedUnknown)
+    assertTrue("3DA-***" in maskedUnknown || "<value>***</value>" in maskedUnknown)
+
+    // Special regex replacement chars like $ in mask work safely.
+    val customMask = PerfParsers.redactSecret("<name>license_key</name><value>$secret</value>", secret, "<REDACTED\$1>")
+    assertFalse(secret in customMask)
+    assertTrue("<REDACTED\$1>" in customMask)
+
+    assertNull(PerfParsers.redactSecret(null, secret))
+
+    // Injecting when no license_key setting exists creates one, and XML-escapes special chars.
+    val bare = "<benchmark><settings/></benchmark>"
+    val patchedSpecial = PerfParsers.injectLicenseKey(bare, "KEY&<1>")
+    assertTrue(patchedSpecial.contains("<name>license_key</name><value>KEY&amp;&lt;1&gt;</value>"))
+  }
+
+  // -------------------------------------------------------------------------
+  // gfxinfo, guest /proc, stat, logcat
+  // -------------------------------------------------------------------------
+
+  @Test
+  fun parseGfxinfo() {
+    val gfxinfo =
+      """
+      ** Graphics info for pid 1234 [com.android.chrome] **
+      Stats since: 1234ns
+      Total frames rendered: 1800
+      Janky frames: 90 (5.00%)
+      50th percentile: 16ms
+      90th percentile: 33ms
+      95th percentile: 48ms
+      99th percentile: 80ms
+      """
+        .trimIndent()
+    val parsed = PerfParsers.parseGfxinfo(gfxinfo)
+    assertEquals(1800, parsed.totalFrames)
+    assertEquals(90, parsed.jankyFrames)
+    assertEquals(5.0, parsed.jankPct!!, 1e-6)
+    assertEquals(16, parsed.p50Ms)
+    assertEquals(33, parsed.p90Ms)
+    assertEquals(48, parsed.p95Ms)
+    assertEquals(80, parsed.p99Ms)
+  }
+
+  @Test
+  fun guestProcAndStatAndLogcatParsers() {
+    assertEquals(
+      2.0,
+      PerfParsers.parseMeminfoAvailableMb("MemTotal: 10 kB\nMemAvailable:  2048 kB\n")!!,
+      1e-6,
+    )
+    assertNull(PerfParsers.parseMeminfoAvailableMb("MemTotal: 10 kB\n"))
+
+    assertEquals(listOf(412, 899), PerfParsers.parsePidof(" 412 899 \n"))
+    assertEquals(412, PerfParsers.parsePidofFirst("412\n"))
+    assertNull(PerfParsers.parsePidofFirst("\n"))
+
+    assertEquals(128, PerfParsers.parseFdCount("128\n"))
+    assertNull(PerfParsers.parseFdCount("PROBE_FAILED\n"))
+    assertNull(PerfParsers.parseFdCount("0\n"))
+    assertNull(PerfParsers.parseFdCount(""))
+
+    val df =
+      "Filesystem      1K-blocks    Used Available Use% Mounted on\n" +
+        "/dev/block/dm-5  7000000 3000000   4000000  43% /data\n"
+    assertEquals(4000000L, PerfParsers.parseDfAvailableKb(df, "/data"))
+
+    val brokenStat =
+      "shell|2770|directory|/storage/emulated/0/Android/data/pkg/files/data\n" +
+        "shell|770|regular file|/storage/emulated/0/Android/data/pkg/files/data/gfx/a.bin\n" +
+        "stat: '/nope': No such file or directory\n"
+    val entries = PerfParsers.parseStatLines(brokenStat)
+    assertEquals(2, entries.size)
+    assertEquals(2, PerfParsers.insufficientAppPerms(entries).size)
+
+    val licenseEcho =
+      "11-10 14:20:01.000   411   411 I adbd    : adbd service requested '${PerfParsers.THREEDMARK_LICENSE_FAILURE_TEXT}'"
+    val licenseReal =
+      "11-10 14:20:05.123  9876  9876 E BmRunStateHelper: checkLicence: ${PerfParsers.THREEDMARK_LICENSE_FAILURE_TEXT}"
+    assertFalse(PerfParsers.logcatHasMarker(licenseEcho, PerfParsers.THREEDMARK_LICENSE_FAILURE_TEXT))
+    assertTrue(
+      PerfParsers.logcatHasMarker(
+        "$licenseEcho\n$licenseReal",
+        PerfParsers.THREEDMARK_LICENSE_FAILURE_TEXT,
+        listOf("BmRunStateHelper"),
+      )
+    )
+    assertNotNull(PerfParsers.splitLogcatLine(licenseReal))
+  }
+
+  // -------------------------------------------------------------------------
+  // Metrics validation, perf_metrics.json, version info
+  // -------------------------------------------------------------------------
+
+  @Test
+  fun metricValidationAndJsonBuilder() {
+    assertEquals(12L, PerfParsers.validateMetric("result_Foo", "12"))
+    assertEquals(1.5, PerfParsers.validateMetric("result_Foo", 1.5))
+    assertEquals("linux-6.12", PerfParsers.validateMetric("result_InfoHostOs", " linux-6.12 "))
+    assertEquals("37", PerfParsers.validateMetric("result_InfoGuestSdk", 37))
+
+    for (badName in listOf("Foo", "result_", "result_Foo-Bar")) {
+      assertThrows(IllegalArgumentException::class.java) {
+        PerfParsers.validateMetric(badName, 1)
+      }
+    }
+    for (badValue in listOf(null, "abc", Double.NaN, Double.POSITIVE_INFINITY)) {
+      assertThrows(IllegalArgumentException::class.java) {
+        PerfParsers.validateMetric("result_Foo", badValue)
+      }
+    }
+    for (badInfo in listOf("", null, "   ")) {
+      assertThrows(IllegalArgumentException::class.java) {
+        PerfParsers.validateMetric("result_InfoHostOs", badInfo)
+      }
+    }
+
+    val doc =
+      PerfParsers.buildMetricsDocument(
+        test = "GfxbenchPerfTest#vulkan5High",
+        platform = "linux",
+        hostBuild = "37.1.8.0",
+        guestBuild = "13885561",
+        metrics =
+          mapOf(
+            "result_GfxbenchVulkan5HighScore" to 231L,
+            "result_GfxbenchVulkan5HighFps" to "3.55",
+            "result_InfoMatrixRow" to "latest_latest",
+          ),
+        info = mapOf("MatrixRow" to "latest_latest"),
+        durationS = 142.3,
+      )
+    val json = PerfParsers.perfMetricsToJson(doc)
+    val validated = PerfParsers.validateMetricsDocumentJson(json)
+    assertEquals("GfxbenchPerfTest#vulkan5High", validated.get("test").asString)
+
+    val listJson = PerfParsers.perfMetricsListToJson(listOf(doc))
+    assertTrue(listJson.trimStart().startsWith("["))
+
+    assertThrows(IllegalArgumentException::class.java) {
+      PerfParsers.validateMetricsDocumentJson("""{"test":"x"}""")
+    }
+  }
+
+  @Test
+  fun medianAndVersionInfoHelpers() {
+    assertNull(PerfParsers.median(emptyList()))
+    assertEquals(2.0, PerfParsers.median(listOf(3.0, 1.0, 2.0))!!, 1e-6)
+    assertEquals(2.5, PerfParsers.median(listOf(4.0, 1.0, 3.0, 2.0))!!, 1e-6)
+
+    val emuOut = "INFO    | Android emulator version 37.1.8.0 (build_id 14212345) (CL:N/A)\n"
+    val info = PerfParsers.emulatorVersionInfo(emuOut)
+    assertEquals("37.1.8.0", info.version)
+    assertEquals("14212345", info.buildId)
+    assertEquals("36.1.9", PerfParsers.emulatorVersionInfo("Pkg.Revision=36.1.9\n").version)
+
+    val getprop =
+      """
+      [ro.build.fingerprint]: [google/sdk_gphone64_x86_64/emu64xa:16/BP31/13885561:user/release-keys]
+      [ro.build.id]: [BP31]
+      [ro.build.version.incremental]: [13885561]
+      [ro.build.version.release]: [16]
+      [ro.build.version.sdk]: [37]
+      """
+        .trimIndent()
+    val guest = PerfParsers.guestInfoFromGetprop(getprop)
+    assertEquals("BP31", guest["GuestBuildId"])
+    assertEquals("13885561", guest["GuestIncremental"])
+    assertEquals("37", guest["GuestSdk"])
+    assertEquals("16", guest["GuestRelease"])
+
+    val sf = "GLES: Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1\n"
+    assertTrue(PerfParsers.parseGlesRenderer(sf).startsWith("Google (Virtio-GPU GFXStream)"))
+  }
+
+  @Test
+  fun webGlAquariumSampleHandlesArrayAndScalarFish() {
+    val withArrayFish =
+      PerfParsers.parseWebGlAquariumSample(
+        """{"fps": 42.5, "fish": [1, 100, 500, 1000, 5000, 10000, 15000, 20000, 25000, 30000]}"""
+      )!!
+    assertEquals(42.5, withArrayFish.fps!!, 1e-6)
+    assertNull(withArrayFish.fish)
+
+    val withScalarFish = PerfParsers.parseWebGlAquariumSample("""{"fps": 59.8, "fish": 1000}""")!!
+    assertEquals(59.8, withScalarFish.fps!!, 1e-6)
+    assertEquals(1000L, withScalarFish.fish)
+
+    val withZeroFps = PerfParsers.parseWebGlAquariumSample("""{"fps": 0, "fish": null}""")!!
+    assertNull(withZeroFps.fps)
+    assertNull(withZeroFps.fish)
+
+    assertNull(PerfParsers.parseWebGlAquariumSample(""))
+    assertNull(PerfParsers.parseWebGlAquariumSample("not json"))
+  }
+}

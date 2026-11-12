@@ -1,0 +1,15 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+package(default_visibility = ["//visibility:public"])
+
+kt_jvm_library(
+    name = "perf",
+    srcs = [
+        "HostFootprint.kt",
+        "PerfParsers.kt",
+    ],
+    deps = [
+        "@maven//:com_github_oshi_oshi_core",
+        "@maven//:com_google_code_gson_gson",
+    ],
+)

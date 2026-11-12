@@ -33,6 +33,7 @@ java_binary(
         "//ets/java/com/android/tools/e2etests/memtestvulkan:memtest_vulkan_test",
         "//ets/java/com/android/tools/e2etests/netsim:netsim_daemon_test",
         "//ets/java/com/android/tools/e2etests/netsim:netsim_single_device_test",
+        "//ets/java/com/android/tools/e2etests/perf:perf_benchmark_test",
         "//ets/java/com/android/tools/e2etests/recording:recording_test",
         "//ets/java/com/android/tools/e2etests/snapshot:snapshot_test",
         "//ets/java/com/android/tools/e2etests/telnet:telnet_test",
