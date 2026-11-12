@@ -70,14 +70,22 @@ internal object PerfBenchmarkSupport {
 
   /**
    * Prepares the emulator device before running benchmarks:
-   * raises Tradefed's adb command timeout for multi-GB bundle pushes, suppresses system/ANR/error
-   * dialogs, and enables 16KB compatibility properties.
+   * raises Tradefed's adb command timeout for multi-GB bundle pushes, marks Setup Wizard complete,
+   * disables background Play Store / ConfigUpdater auto-updates so Dynamite module updates
+   * (`measurement.dynamite`) do not force-restart benchmark apps mid-run, suppresses
+   * system/ANR/error dialogs, and enables 16KB compatibility properties.
    */
   fun prepareDevice(device: ITestDevice) {
     device.options.adbCommandTimeout =
       maxOf(device.options.adbCommandTimeout, TimeUnit.MINUTES.toMillis(15))
     val cmds =
       listOf(
+        "settings put global device_provisioned 1",
+        "settings put secure user_setup_complete 1",
+        "pm disable-user --user 0 com.android.vending",
+        "pm disable-user --user 0 com.google.android.configupdater",
+        "am force-stop com.android.vending",
+        "am force-stop com.google.android.configupdater",
         "settings put global hide_error_dialogs 1",
         "settings put secure anr_show_background 0",
         "settings put global policy_control immersive.full=*",
