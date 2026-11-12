@@ -4,12 +4,16 @@ import com.android.ddmlib.Log.LogLevel
 import com.android.tools.testlib.image.FuzzyImageComparator
 import com.android.tradefed.config.Option
 import com.android.tradefed.device.DeviceNotAvailableException
+import com.android.tradefed.device.ITestDevice
+import com.android.tradefed.invoker.TestInformation
 import com.android.tradefed.log.LogUtil.CLog
 import com.android.tradefed.result.ByteArrayInputStreamSource
 import com.android.tradefed.result.LogDataType
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner.TestLogData
+import com.android.tradefed.testtype.junit4.AfterClassWithInfo
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test
+import com.android.tradefed.testtype.junit4.BeforeClassWithInfo
 import com.android.tradefed.util.CommandStatus
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -34,7 +38,8 @@ import org.junit.runner.RunWith
  *
  * Every trace replays a single frame into an offscreen framebuffer of the trace's own surface
  * size, so the screenshots don't depend on the emulator display size and have no animation. Each
- * trace runs once, without retries: a crash or mismatch is recorded and the next trace runs.
+ * trace is a separate JUnit `@Test` method so Tradefed retries only individual failed traces while
+ * installing and uninstalling the APK once per test class run.
  */
 @RunWith(DeviceJUnit4ClassRunner::class)
 public class AngleTracesTest : BaseHostJUnit4Test() {
@@ -122,6 +127,7 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     private const val DEVICE_SCREENSHOT_DIR = "$DEVICE_ROOT/screenshots"
     private const val DEVICE_STDOUT = "$DEVICE_ROOT/out.txt"
     private const val GTEST_PASSED = "[  PASSED  ] 1 test."
+    private val SUPPORTED_ABIS = setOf("x86_64", "arm64-v8a")
     private val PERMISSIONS =
       listOf(
         "android.permission.CAMERA",
@@ -133,20 +139,180 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     private val RENDERER_REGEX = Regex("GL_RENDERER: (.+)")
     private val TIME_FORMATTER =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
+
+    private var preparedDeviceSerial: String? = null
+    private var previousStayOn: String = "0"
+    private var deviceLost: Boolean = false
+    private var suiteStart: Instant? = null
+    private var deviceAbiList: String = ""
+    private var comparisonConfig: String = ""
+    private val results: MutableMap<String, TraceResult> = LinkedHashMap()
+
+    @BeforeClassWithInfo
+    @JvmStatic
+    fun setUpClass(testInfo: TestInformation) {
+      preparedDeviceSerial = null
+      previousStayOn = "0"
+      deviceLost = false
+      suiteStart = Instant.now()
+      deviceAbiList = ""
+      comparisonConfig = ""
+      results.clear()
+    }
+
+    @AfterClassWithInfo
+    @JvmStatic
+    fun tearDownClass(testInfo: TestInformation) {
+      val device = testInfo.device
+      if (results.isNotEmpty()) {
+        val summary =
+          summarize(
+            results.values.toList(),
+            suiteStart ?: Instant.now(),
+            device?.serialNumber ?: "unknown",
+            deviceAbiList,
+            comparisonConfig,
+          )
+        CLog.logAndDisplay(LogLevel.INFO, "\n%s", summary)
+      }
+      if (preparedDeviceSerial != null && !deviceLost && device != null) {
+        cleanUpDevice(device, previousStayOn)
+      }
+      preparedDeviceSerial = null
+    }
+
+    private fun cleanUpDevice(device: ITestDevice, stayOn: String) {
+      runCatching { device.executeShellCommand("rm -rf $DEVICE_ROOT") }
+      runCatching { device.uninstallPackage(PACKAGE) }
+      // Restore the stay awake setting changed by "svc power stayon true".
+      val previous = stayOn.toIntOrNull() ?: 0
+      runCatching {
+        device.executeShellCommand("settings put global stay_on_while_plugged_in $previous")
+      }
+    }
+
+    private fun summarize(
+      results: List<TraceResult>,
+      start: Instant,
+      deviceSerial: String,
+      abiList: String,
+      comparisonDesc: String,
+    ): String {
+      val end = Instant.now()
+      val summary = StringBuilder()
+      summary.appendLine("========================================")
+      summary.appendLine("        ANGLE TRACES TEST SUMMARY       ")
+      summary.appendLine("========================================")
+      summary.appendLine(String.format("%-12s: %s", "Start Time", TIME_FORMATTER.format(start)))
+      summary.appendLine(String.format("%-12s: %s", "End Time", TIME_FORMATTER.format(end)))
+      summary.appendLine(
+        String.format(
+          Locale.US,
+          "%-12s: %.2fs",
+          "Duration",
+          (end.toEpochMilli() - start.toEpochMilli()) / 1000.0,
+        )
+      )
+      summary.appendLine(String.format("%-12s: %s (ABIs: %s)", "Device", deviceSerial, abiList))
+      summary.appendLine(
+        String.format(
+          "%-12s: %s",
+          "GL_RENDERER",
+          results.firstNotNullOfOrNull { it.renderer } ?: "unknown",
+        )
+      )
+      if (comparisonDesc.isNotEmpty()) {
+        summary.appendLine(String.format("%-12s: %s", "Comparison", comparisonDesc))
+      }
+      summary.appendLine("----------------------------------------")
+      for (status in Status.entries) {
+        val label = status.name.lowercase().replaceFirstChar { it.titlecase() }
+        summary.appendLine(
+          String.format("%-12s: %d", label, results.count { it.status == status })
+        )
+      }
+      summary.appendLine("========================================")
+      summary.appendLine()
+      summary.appendLine(
+        String.format(
+          "%-30s %-6s %-10s %10s %7s %9s %8s",
+          "Trace",
+          "Status",
+          "Size",
+          "Different",
+          "Block",
+          "PSNR",
+          "Time",
+        )
+      )
+      for (r in results) {
+        val c = r.comparison
+        summary.appendLine(
+          String.format(
+            Locale.US,
+            "%-30s %-6s %-10s %10s %7s %9s %7.1fs",
+            r.trace,
+            r.status,
+            r.size.ifEmpty { "-" },
+            c?.let { String.format(Locale.US, "%.3f%%", it.differentPixelsPercent) } ?: "-",
+            c?.let { String.format(Locale.US, "%.1f%%", it.worstBlockPercent) } ?: "-",
+            c?.let {
+              if (it.psnr.isInfinite()) "inf" else String.format(Locale.US, "%.1fdB", it.psnr)
+            } ?: "-",
+            r.seconds,
+          )
+        )
+      }
+      summary.appendLine()
+      summary.appendLine("Failures:")
+      summary.appendLine("----------------------------------")
+      val failures = results.filter { it.status != Status.PASS }
+      if (failures.isEmpty()) {
+        summary.appendLine("None, all traces match their golden images.")
+      }
+      for (r in failures) {
+        summary.appendLine("${r.trace} (${r.status}): ${r.details}")
+        summary.appendLine()
+      }
+      return summary.toString()
+    }
   }
 
-  @Test
-  fun testAngleTraces() {
+  @Test fun among_us() = testTrace("among_us")
+
+  @Test fun bricks_breaker_quest() = testTrace("bricks_breaker_quest")
+
+  @Test fun words_with_friends_2() = testTrace("words_with_friends_2")
+
+  @Test fun messenger_lite() = testTrace("messenger_lite")
+
+  @Test fun block_blast() = testTrace("block_blast")
+
+  @Test fun worms_zone_io() = testTrace("worms_zone_io")
+
+  @Test fun badland() = testTrace("badland")
+
+  @Test fun disney_tsum_tsum() = testTrace("disney_tsum_tsum")
+
+  @Test fun subway_surfers() = testTrace("subway_surfers")
+
+  @Test fun klondike_adventures() = testTrace("klondike_adventures")
+
+  private fun testTrace(trace: String) {
     val apiLevel = getDevice().apiLevel
     Assume.assumeTrue(
       "Skipping AngleTracesTest on API $apiLevel: Vulkan on goldfish_gpu requires API >= 31",
       apiLevel >= 31,
     )
 
-    val abiList = shell("getprop ro.product.cpu.abilist").trim()
+    val abiList =
+      deviceAbiList.ifEmpty {
+        shell("getprop ro.product.cpu.abilist").trim().also { deviceAbiList = it }
+      }
+    val deviceAbis = abiList.split(",").map { it.trim() }
     Assume.assumeTrue(
-      "The prebuilt angle_trace_tests APK is x86_64 only; the device supports $abiList",
-      abiList.split(",").map { it.trim() }.contains("x86_64"),
+      "The prebuilt angle_trace_tests APK supports $SUPPORTED_ABIS; the device supports $abiList",
+      deviceAbis.any { it in SUPPORTED_ABIS },
     )
 
     Assert.assertTrue(
@@ -165,6 +331,13 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
       Assert.assertTrue("Missing ${golden.absolutePath}", golden.isDirectory)
     }
     val selectedTraces = selectTraces(prebuilts)
+    Assume.assumeTrue(
+      "Skipping $trace: not in selected traces $selectedTraces",
+      trace in selectedTraces,
+    )
+
+    ensureDevicePrepared(prebuilts)
+
     val comparator =
       FuzzyImageComparator(
         pixelDeltaThreshold,
@@ -173,58 +346,54 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
         blockSize,
         maxBlockDifferentPixelsPercent,
       )
+    comparisonConfig =
+      String.format(
+        Locale.US,
+        "pixel delta %d, radius %d, max %.3f%% of pixels, max %.1f%% of a %dx%d block",
+        pixelDeltaThreshold,
+        neighborhoodRadius,
+        maxDifferentPixelsPercent,
+        maxBlockDifferentPixelsPercent,
+        blockSize,
+        blockSize,
+      )
 
-    val start = Instant.now()
-    val stayOn = shell("settings get global stay_on_while_plugged_in").trim()
-    val results = mutableListOf<TraceResult>()
-    var deviceLost: DeviceNotAvailableException? = null
-    try {
-      prepareDevice(prebuilts)
-      for ((index, trace) in selectedTraces.withIndex()) {
-        if (deviceLost != null) {
-          results.add(TraceResult(trace, Status.ERROR, "Not run: the device became unavailable"))
-          continue
-        }
-        CLog.logAndDisplay(
-          LogLevel.INFO,
-          "[%d/%d] Running %s",
-          index + 1,
-          selectedTraces.size,
-          trace,
-        )
-        val result =
-          try {
-            runTrace(trace, prebuilts, golden, comparator)
-          } catch (e: DeviceNotAvailableException) {
-            deviceLost = e
-            TraceResult(trace, Status.CRASH, "The device became unavailable: ${e.message}")
-          } catch (e: Exception) {
-            TraceResult(trace, Status.ERROR, "Unexpected exception: $e")
-          }
-        results.add(result)
-        CLog.logAndDisplay(
-          LogLevel.INFO,
-          "[%d/%d] %s: %s, %s",
-          index + 1,
-          selectedTraces.size,
-          trace,
-          result.status,
-          result.details.lineSequence().first(),
-        )
+    CLog.logAndDisplay(LogLevel.INFO, "Running %s", trace)
+    val result =
+      try {
+        runTrace(trace, prebuilts, golden, comparator)
+      } catch (e: DeviceNotAvailableException) {
+        deviceLost = true
+        results[trace] =
+          TraceResult(trace, Status.CRASH, "The device became unavailable: ${e.message}")
+        throw e
+      } catch (e: Exception) {
+        TraceResult(trace, Status.ERROR, "Unexpected exception: $e")
       }
-    } finally {
-      if (deviceLost == null) cleanUpDevice(stayOn)
-    }
-
-    val summary = summarize(results, start, abiList)
-    addTextLog("angle_traces_summary", summary)
-    CLog.logAndDisplay(LogLevel.INFO, "\n%s", summary)
-    deviceLost?.let { throw it }
-    val failed = results.filter { it.status != Status.PASS }.map { it.trace }
-    Assert.assertTrue(
-      "${failed.size} of ${results.size} traces failed: $failed\n$summary",
-      failed.isEmpty(),
+    results[trace] = result
+    CLog.logAndDisplay(
+      LogLevel.INFO,
+      "%s: %s, %s",
+      trace,
+      result.status,
+      result.details.lineSequence().first(),
     )
+    Assert.assertEquals(
+      "${result.trace} (${result.status}): ${result.details}",
+      Status.PASS,
+      result.status,
+    )
+  }
+
+  private fun ensureDevicePrepared(prebuilts: File) {
+    val serial = getDevice().serialNumber
+    if (preparedDeviceSerial == serial) return
+    if (suiteStart == null) {
+      suiteStart = Instant.now()
+    }
+    previousStayOn = shell("settings get global stay_on_while_plugged_in").trim()
+    prepareDevice(prebuilts)
+    preparedDeviceSerial = serial
   }
 
   private fun selectTraces(prebuilts: File): List<String> {
@@ -241,8 +410,8 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
   }
 
   private fun prepareDevice(prebuilts: File) {
-    wakeUp()
-    shell("svc power stayon true")
+    // The trace replays in an activity, whose window needs an awake and unlocked screen.
+    shell("input keyevent KEYCODE_WAKEUP && wm dismiss-keyguard && svc power stayon true")
 
     val apk = File(prebuilts, APK_NAME)
     CLog.logAndDisplay(LogLevel.INFO, "Installing %s", apk.absolutePath)
@@ -253,8 +422,7 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     }
     shell("appops set $PACKAGE MANAGE_EXTERNAL_STORAGE allow")
 
-    shell("rm -rf $DEVICE_ROOT")
-    shell("mkdir -p $DEVICE_ROOT/gen $DEVICE_ROOT/src/tests/perf_tests")
+    shell("rm -rf $DEVICE_ROOT && mkdir -p $DEVICE_ROOT/gen $DEVICE_ROOT/src/tests/perf_tests")
     for ((local, remote) in
       listOf(
         File(prebuilts, TRACE_LIST) to "$DEVICE_ROOT/gen/$TRACE_LIST",
@@ -265,20 +433,6 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
         getDevice().pushFile(local, remote),
       )
     }
-  }
-
-  private fun cleanUpDevice(stayOn: String) {
-    runCatching { shell("rm -rf $DEVICE_ROOT") }
-    runCatching { getDevice().uninstallPackage(PACKAGE) }
-    // Restore the stay awake setting changed by "svc power stayon true".
-    val previous = stayOn.toIntOrNull() ?: 0
-    runCatching { shell("settings put global stay_on_while_plugged_in $previous") }
-  }
-
-  /** The trace replays in an activity, whose window needs an awake and unlocked screen. */
-  private fun wakeUp() {
-    shell("input keyevent KEYCODE_WAKEUP")
-    shell("wm dismiss-keyguard")
   }
 
   private fun runTrace(
@@ -321,8 +475,10 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
     size = "${width}x$height"
 
     val deviceTraceDir = "$DEVICE_ROOT/src/tests/restricted_traces/$trace"
-    shell("rm -rf $DEVICE_SCREENSHOT_DIR $DEVICE_STDOUT")
-    shell("mkdir -p $deviceTraceDir $DEVICE_SCREENSHOT_DIR")
+    shell(
+      "rm -rf $deviceTraceDir $DEVICE_SCREENSHOT_DIR $DEVICE_STDOUT && " +
+        "mkdir -p $deviceTraceDir $DEVICE_SCREENSHOT_DIR"
+    )
     try {
       for (file in listOf(traceJson, traceData)) {
         if (!getDevice().pushFile(file, "$deviceTraceDir/${file.name}")) {
@@ -330,7 +486,6 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
         }
       }
 
-      wakeUp()
       val command = instrumentCommand(trace)
       val run = getDevice().executeShellV2Command(command, traceTimeout, TimeUnit.SECONDS, 0)
       addTextLog(
@@ -433,96 +588,6 @@ public class AngleTracesTest : BaseHostJUnit4Test() {
       "-e org.chromium.native_test.NativeTestInstrumentationTestRunner.StdoutFile " +
       "$DEVICE_STDOUT " +
       "$PACKAGE/$RUNNER"
-  }
-
-  private fun summarize(results: List<TraceResult>, start: Instant, abiList: String): String {
-    val end = Instant.now()
-    val summary = StringBuilder()
-    summary.appendLine("========================================")
-    summary.appendLine("        ANGLE TRACES TEST SUMMARY       ")
-    summary.appendLine("========================================")
-    summary.appendLine(String.format("%-12s: %s", "Start Time", TIME_FORMATTER.format(start)))
-    summary.appendLine(String.format("%-12s: %s", "End Time", TIME_FORMATTER.format(end)))
-    summary.appendLine(
-      String.format(
-        Locale.US,
-        "%-12s: %.2fs",
-        "Duration",
-        (end.toEpochMilli() - start.toEpochMilli()) / 1000.0,
-      )
-    )
-    summary.appendLine(
-      String.format("%-12s: %s (ABIs: %s)", "Device", getDevice().serialNumber, abiList)
-    )
-    summary.appendLine(
-      String.format(
-        "%-12s: %s",
-        "GL_RENDERER",
-        results.firstNotNullOfOrNull { it.renderer } ?: "unknown",
-      )
-    )
-    summary.appendLine(
-      String.format(
-        Locale.US,
-        "%-12s: pixel delta %d, radius %d, max %.3f%% of pixels, max %.1f%% of a %dx%d block",
-        "Comparison",
-        pixelDeltaThreshold,
-        neighborhoodRadius,
-        maxDifferentPixelsPercent,
-        maxBlockDifferentPixelsPercent,
-        blockSize,
-        blockSize,
-      )
-    )
-    summary.appendLine("----------------------------------------")
-    for (status in Status.entries) {
-      val label = status.name.lowercase().replaceFirstChar { it.titlecase() }
-      summary.appendLine(String.format("%-12s: %d", label, results.count { it.status == status }))
-    }
-    summary.appendLine("========================================")
-    summary.appendLine()
-    summary.appendLine(
-      String.format(
-        "%-30s %-6s %-10s %10s %7s %9s %8s",
-        "Trace",
-        "Status",
-        "Size",
-        "Different",
-        "Block",
-        "PSNR",
-        "Time",
-      )
-    )
-    for (r in results) {
-      val c = r.comparison
-      summary.appendLine(
-        String.format(
-          Locale.US,
-          "%-30s %-6s %-10s %10s %7s %9s %7.1fs",
-          r.trace,
-          r.status,
-          r.size.ifEmpty { "-" },
-          c?.let { String.format(Locale.US, "%.3f%%", it.differentPixelsPercent) } ?: "-",
-          c?.let { String.format(Locale.US, "%.1f%%", it.worstBlockPercent) } ?: "-",
-          c?.let {
-            if (it.psnr.isInfinite()) "inf" else String.format(Locale.US, "%.1fdB", it.psnr)
-          } ?: "-",
-          r.seconds,
-        )
-      )
-    }
-    summary.appendLine()
-    summary.appendLine("Failures:")
-    summary.appendLine("----------------------------------")
-    val failures = results.filter { it.status != Status.PASS }
-    if (failures.isEmpty()) {
-      summary.appendLine("None, all traces match their golden images.")
-    }
-    for (r in failures) {
-      summary.appendLine("${r.trace} (${r.status}): ${r.details}")
-      summary.appendLine()
-    }
-    return summary.toString()
   }
 
   private fun shell(command: String): String = getDevice().executeShellCommand(command)

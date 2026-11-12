@@ -329,6 +329,9 @@ def ets_snapshot(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
             "--suite-name",
             "ETS_SNAPSHOT",
             "--module-arg=SnapshotTest:set-option:booted_from_snapshot:true",
+            # Not about snapshots; covered by the cold boot pass.
+            "--exclude-filter",
+            "AngleTracesTest",
         ]
         + args[-1:]
     )
@@ -404,6 +407,8 @@ def ets_load_phase(
             "--suite-name",
             f"ETS_LOAD_{round}",
             # Not about snapshots; covered by the cold boot pass.
+            "--exclude-filter",
+            "AngleTracesTest",
             "--exclude-filter",
             "DeviceHubUiTest",
         ]

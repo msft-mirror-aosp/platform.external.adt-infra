@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,14 @@ import sys
 SCRIPT_DIR = Path(__file__).resolve().parent
 OUT_REL_DIR = os.path.join("out", "Android")
 ANGLE_REPO_URL = "https://chromium.googlesource.com/angle/angle.git"
+DEFAULT_ANGLE_REVISION = "3a15fab06cff664a04188959f35fff33a37c5edb"
+DEFAULT_TARGET_CPUS = ["x64", "arm64"]
+CPU_TO_ANDROID_ABI = {
+    "x64": "x86_64",
+    "arm64": "arm64-v8a",
+    "x86": "x86",
+    "arm": "armeabi-v7a",
+}
 
 SELECTED_TRACES = [
     "among_us",  # 2D, Unity
@@ -105,13 +114,43 @@ target_os = ['android']
 
 
 def checkout_and_sync_angle(
-    angle_dir: str, traces: list[str], force_sync: bool, env: dict[str, str]
+    angle_dir: str,
+    angle_revision: str,
+    traces: list[str],
+    force_sync: bool,
+    env: dict[str, str],
 ) -> None:
     parent_dir = os.path.dirname(angle_dir)
     os.makedirs(parent_dir, exist_ok=True)
     git_dir = os.path.join(angle_dir, ".git")
     if not os.path.isdir(git_dir):
         run_cmd(["git", "clone", ANGLE_REPO_URL, angle_dir], cwd=parent_dir, env=env)
+
+    # ANGLE's src/commit_id.py reads .git/HEAD and .git/packed-refs directly and fails when Git
+    # defaults to the reftable backend (.git/HEAD = "ref: refs/heads/.invalid").
+    if os.path.isdir(os.path.join(git_dir, "reftable")):
+        run_cmd(
+            ["git", "refs", "migrate", "--ref-format=files"],
+            cwd=angle_dir,
+            env=env,
+        )
+
+    current_head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=angle_dir,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    revision_changed = bool(
+        angle_revision
+        and current_head != angle_revision
+        and not current_head.startswith(angle_revision)
+    )
+    if revision_changed:
+        run_cmd(["git", "fetch", "origin", angle_revision], cwd=angle_dir, env=env)
+        run_cmd(["git", "checkout", angle_revision], cwd=angle_dir, env=env)
 
     write_gclient(angle_dir, traces)
 
@@ -132,7 +171,7 @@ def checkout_and_sync_angle(
         os.path.join(angle_dir, "third_party", "android_sdk")
     )
 
-    if force_sync or not (traces_present and third_party_ready):
+    if force_sync or revision_changed or not (traces_present and third_party_ready):
         run_cmd(["gclient", "sync", "-D"], cwd=angle_dir, env=env)
     else:
         print(
@@ -166,6 +205,12 @@ def resolve_trace_entries(angle_dir: str, traces: list[str]) -> list[str]:
     return [version_map[trace] for trace in traces]
 
 
+def out_rel_dir_for_cpu(base_out_rel_dir: str, cpu: str, num_cpus: int) -> str:
+    if num_cpus == 1:
+        return base_out_rel_dir
+    return f"{base_out_rel_dir}_{cpu}"
+
+
 def build_angle(
     angle_dir: str,
     out_rel_dir: str,
@@ -185,7 +230,10 @@ target_cpu = "{target_cpu}"
 is_component_build = false
 is_debug = false
 angle_assert_always_on = true
+angle_debug_layers_enabled = false
 angle_enable_vulkan = true
+angle_enable_vulkan_validation_layers = false
+angle_enable_vulkan_api_dump_layer = false
 build_angle_trace_perf_tests = true
 angle_restricted_traces = [{traces_gn_list}]
 """
@@ -209,31 +257,140 @@ def copy_file(src: str, dst: str) -> None:
     print(f"[prepare] Copied {src} -> {dst}", flush=True)
 
 
-def populate_prebuilts(
-    angle_dir: str, out_rel_dir: str, prebuilts_dir: str, traces: list[str]
+def build_multi_abi_apk(
+    angle_dir: str,
+    out_rel_dirs: list[str],
+    target_cpus: list[str],
+    dst_apk: str,
+    env: dict[str, str],
 ) -> None:
-    out_dir = os.path.join(angle_dir, out_rel_dir)
+    if len(target_cpus) != 2:
+        raise ValueError(
+            f"Multi-ABI APK packaging supports 1 or 2 target CPUs, got {target_cpus}"
+        )
+    primary_out_dir = os.path.join(angle_dir, out_rel_dirs[0])
+    secondary_out_dir = os.path.join(angle_dir, out_rel_dirs[1])
+    primary_abi = CPU_TO_ANDROID_ABI[target_cpus[0]]
+    secondary_abi = CPU_TO_ANDROID_ABI[target_cpus[1]]
+
+    secondary_config_path = os.path.join(
+        secondary_out_dir,
+        "gen",
+        "src",
+        "tests",
+        "angle_trace_tests__apk.build_config.json",
+    )
+    with open(secondary_config_path, "r", encoding="utf-8") as f:
+        secondary_config = json.load(f)
+    secondary_libs = secondary_config["native"]["libraries"]
+    secondary_libs_rel = [
+        os.path.relpath(os.path.join(secondary_out_dir, lib), primary_out_dir)
+        for lib in secondary_libs
+    ]
+
+    bundled_python = os.path.join(
+        angle_dir, "third_party", "cpython3", "host", "bin", "python3"
+    )
+    python_bin = bundled_python if os.path.isfile(bundled_python) else sys.executable
+    bundled_ninja = os.path.join(angle_dir, "third_party", "ninja", "ninja")
+    ninja_bin = (
+        bundled_ninja
+        if os.path.isfile(bundled_ninja)
+        else shutil.which("ninja", path=env.get("PATH")) or "ninja"
+    )
+
+    ninja_cmd_out = subprocess.run(
+        [
+            ninja_bin,
+            "-t",
+            "commands",
+            "-s",
+            "angle_trace_tests_apk/angle_trace_tests-debug.apk",
+        ],
+        cwd=primary_out_dir,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    cmd_lines = [line.strip() for line in ninja_cmd_out.splitlines() if line.strip()]
+    if not cmd_lines:
+        raise RuntimeError(
+            "Failed to query apkbuilder.py command from ninja in " f"{primary_out_dir}."
+        )
+    tokens = shlex.split(cmd_lines[-1])
+    apkbuilder_idx = next(
+        (i for i, tok in enumerate(tokens) if tok.endswith("apkbuilder.py")),
+        None,
+    )
+    if apkbuilder_idx is None:
+        raise RuntimeError(f"Unexpected APK build command from ninja: {cmd_lines[-1]}")
+
+    overridden_flags = {
+        "--output-apk",
+        "--secondary-android-abi",
+        "--secondary-native-libs",
+        "--depfile",
+    }
+    cmd = [python_bin, tokens[apkbuilder_idx]]
+    i = apkbuilder_idx + 1
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in overridden_flags:
+            i += 2
+            continue
+        if any(tok.startswith(f"{flag}=") for flag in overridden_flags):
+            i += 1
+            continue
+        cmd.append(tok)
+        i += 1
+
+    os.makedirs(os.path.dirname(dst_apk), exist_ok=True)
+    cmd.extend(
+        [
+            f"--output-apk={os.path.abspath(dst_apk)}",
+            f"--secondary-android-abi={secondary_abi}",
+            f"--secondary-native-libs={json.dumps(secondary_libs_rel)}",
+        ]
+    )
+    run_cmd(cmd, cwd=primary_out_dir, env=env)
+    print(
+        f"[prepare] Built multi-ABI APK ({primary_abi}, {secondary_abi}) -> {dst_apk}",
+        flush=True,
+    )
+
+
+def populate_prebuilts(
+    angle_dir: str,
+    out_rel_dirs: list[str],
+    target_cpus: list[str],
+    prebuilts_dir: str,
+    traces: list[str],
+    env: dict[str, str],
+) -> None:
     traces_src_dir = os.path.join(angle_dir, "src", "tests", "restricted_traces")
 
-    # The APK bundles only the trace libraries it was built with, so refuse to pair a stale build
-    # with a different trace selection (e.g. --skip-build after changing --traces).
-    trace_list_src = os.path.join(out_dir, "gen", "trace_list.json")
-    if os.path.isfile(trace_list_src):
-        with open(trace_list_src, "r", encoding="utf-8") as f:
-            built_traces = json.load(f)
-        if built_traces != traces:
-            raise RuntimeError(
-                f"{trace_list_src} lists {built_traces}, but the selected traces are "
-                f"{traces}. Rebuild without --skip-build."
-            )
-
-    copies = [
-        (
+    required_build_outputs = []
+    for out_rel_dir in out_rel_dirs:
+        out_dir = os.path.join(angle_dir, out_rel_dir)
+        # The APK bundles only the trace libraries it was built with, so refuse to pair a stale
+        # build with a different trace selection (e.g. --skip-build after changing --traces).
+        trace_list_src = os.path.join(out_dir, "gen", "trace_list.json")
+        if os.path.isfile(trace_list_src):
+            with open(trace_list_src, "r", encoding="utf-8") as f:
+                built_traces = json.load(f)
+            if built_traces != traces:
+                raise RuntimeError(
+                    f"{trace_list_src} lists {built_traces}, but the selected traces are "
+                    f"{traces}. Rebuild without --skip-build."
+                )
+        required_build_outputs.append(
             os.path.join(
                 out_dir, "angle_trace_tests_apk", "angle_trace_tests-debug.apk"
-            ),
-            "angle_trace_tests-debug.apk",
-        ),
+            )
+        )
+
+    copies = [
         (
             os.path.join(
                 angle_dir,
@@ -245,6 +402,9 @@ def populate_prebuilts(
             "angle_trace_tests_expectations.txt",
         ),
     ]
+    if len(target_cpus) == 1:
+        copies.insert(0, (required_build_outputs[0], "angle_trace_tests-debug.apk"))
+
     for trace in traces:
         for filename in (f"{trace}.json", f"{trace}.angledata.gz"):
             copies.append(
@@ -255,10 +415,15 @@ def populate_prebuilts(
             )
 
     # Check everything up front so a broken build never leaves prebuilts/ half-populated.
-    missing = [src for src, _ in copies if not os.path.isfile(src)]
+    missing = [
+        src
+        for src in [*required_build_outputs, *(s for s, _ in copies)]
+        if not os.path.isfile(src)
+    ]
     if missing:
         raise FileNotFoundError(
-            "Missing build outputs or trace data:\n  " + "\n  ".join(missing)
+            "Missing build outputs or trace data:\n  "
+            + "\n  ".join(dict.fromkeys(missing))
         )
 
     # prebuilts/ is fully generated by this script; start clean so traces dropped from the
@@ -266,6 +431,15 @@ def populate_prebuilts(
     if os.path.isdir(prebuilts_dir):
         shutil.rmtree(prebuilts_dir)
     os.makedirs(prebuilts_dir)
+
+    if len(target_cpus) > 1:
+        build_multi_abi_apk(
+            angle_dir,
+            out_rel_dirs,
+            target_cpus,
+            os.path.join(prebuilts_dir, "angle_trace_tests-debug.apk"),
+            env,
+        )
 
     for src, rel_dst in copies:
         copy_file(src, os.path.join(prebuilts_dir, rel_dst))
@@ -292,6 +466,11 @@ def main() -> int:
         help="Directory for the ANGLE checkout (default: <work-dir>/angle).",
     )
     parser.add_argument(
+        "--angle-revision",
+        default=DEFAULT_ANGLE_REVISION,
+        help=f"ANGLE git revision to check out (default: {DEFAULT_ANGLE_REVISION}).",
+    )
+    parser.add_argument(
         "--prebuilts-dir",
         help="Output directory for prebuilts (default: <work-dir>/prebuilts).",
     )
@@ -313,12 +492,15 @@ def main() -> int:
     parser.add_argument(
         "--out-dir",
         default=OUT_REL_DIR,
-        help="Relative build output directory inside angle/ (default: out/Android).",
+        help="Relative build output directory prefix inside angle/ (default: out/Android; "
+        "appends _<cpu> when building multiple target CPUs).",
     )
     parser.add_argument(
         "--target-cpu",
-        default="x64",
-        help="GN target_cpu for the Android APK build (default: x64).",
+        nargs="+",
+        default=DEFAULT_TARGET_CPUS,
+        choices=list(CPU_TO_ANDROID_ABI.keys()),
+        help="GN target_cpu value(s) for the Android APK build (default: x64 arm64).",
     )
     parser.add_argument(
         "--traces",
@@ -347,10 +529,16 @@ def main() -> int:
         return 1
 
     traces = list(dict.fromkeys(args.traces))
-    checkout_and_sync_angle(angle_dir, traces, args.sync, env)
+    target_cpus = list(dict.fromkeys(args.target_cpu))
+    out_rel_dirs = [
+        out_rel_dir_for_cpu(args.out_dir, cpu, len(target_cpus)) for cpu in target_cpus
+    ]
+
+    checkout_and_sync_angle(angle_dir, args.angle_revision, traces, args.sync, env)
     if not args.skip_build:
-        build_angle(angle_dir, args.out_dir, args.target_cpu, traces, env)
-    populate_prebuilts(angle_dir, args.out_dir, prebuilts_dir, traces)
+        for cpu, out_rel_dir in zip(target_cpus, out_rel_dirs):
+            build_angle(angle_dir, out_rel_dir, cpu, traces, env)
+    populate_prebuilts(angle_dir, out_rel_dirs, target_cpus, prebuilts_dir, traces, env)
     print(f"[prepare] Successfully populated {prebuilts_dir}.", flush=True)
     return 0
 
