@@ -123,12 +123,26 @@ class PerfParsersTest {
 
   @Test
   fun camelCaseAndMetricName() {
-    assertEquals("Vulkan5HighOff", PerfParsers.camelCase("vulkan_5_high_off"))
+    assertEquals("Vulkan5NormalOff", PerfParsers.camelCase("vulkan_5_normal_off"))
+    assertEquals("Gl5Normal", PerfParsers.camelCase("gl_5_normal"))
+    assertEquals("Gl5NormalOff", PerfParsers.camelCase("gl_5_normal_off"))
+    assertEquals("GfxbenchVulkan5Normal", PerfParsers.camelCase("gfxbench_vulkan_5_normal"))
+    assertEquals("GfxbenchVulkan5NormalOff", PerfParsers.camelCase("gfxbench_vulkan_5_normal_off"))
+    assertEquals("GfxbenchGl5Normal", PerfParsers.camelCase("gfxbench_gl_5_normal"))
+    assertEquals("GfxbenchGl5NormalOff", PerfParsers.camelCase("gfxbench_gl_5_normal_off"))
     assertEquals("WildLife", PerfParsers.camelCase("WildLife"))
-    assertEquals("3DMarkWildLifeUnlimited", PerfParsers.camelCase("3DMark_WildLifeUnlimited"))
+    assertEquals("3DMarkWildLife", PerfParsers.camelCase("3DMark_WildLife"))
     assertEquals(
-      "result_GfxbenchVulkan5High",
-      PerfParsers.metricName("gfxbench", "vulkan_5_high"),
+      "result_GfxbenchVulkan5Normal",
+      PerfParsers.metricName("gfxbench", "vulkan_5_normal"),
+    )
+    assertEquals(
+      "result_GfxbenchGl5Normal",
+      PerfParsers.metricName("gfxbench", "gl_5_normal"),
+    )
+    assertEquals(
+      "result_GfxbenchGl5NormalOff",
+      PerfParsers.metricName("gfxbench", "gl_5_normal_off"),
     )
   }
 
@@ -184,6 +198,45 @@ class PerfParsersTest {
     assertEquals(4.44, metrics.getValue("result_GfxbenchVulkan5HighFps").toDouble(), 0.01)
     assertEquals(287L, metrics.getValue("result_GfxbenchVulkan5HighFrames"))
     assertEquals(73810L, metrics.getValue("result_GfxbenchVulkan5HighLoadTimeMs"))
+
+    val glDoc =
+      """
+      {
+        "results": [
+          {
+            "test_id": "gl_5_normal_off",
+            "score": 512.5,
+            "unit": "frames",
+            "status": "OK",
+            "error_string": "",
+            "load_time": 12000,
+            "measured_time": 60000,
+            "elapsed_time": 60000,
+            "gfx_result": {"fps": 8.0, "frame_count": 512}
+          }
+        ]
+      }
+      """
+        .trimIndent()
+    val glMetrics =
+      PerfParsers.gfxbenchMetrics(PerfParsers.parseGfxbenchResults(glDoc), "gl_5_normal_off")
+    assertEquals(
+      setOf(
+        "result_GfxbenchGl5NormalOffScore",
+        "result_GfxbenchGl5NormalOffFps",
+        "result_GfxbenchGl5NormalOffFrames",
+        "result_GfxbenchGl5NormalOffLoadTimeMs",
+        "result_GfxbenchGl5NormalOffMeasuredTimeMs",
+        "result_GfxbenchGl5NormalOffElapsedTimeMs",
+      ),
+      glMetrics.keys,
+    )
+    assertEquals(512.5, glMetrics.getValue("result_GfxbenchGl5NormalOffScore").toDouble(), 1e-6)
+    assertEquals(8.0, glMetrics.getValue("result_GfxbenchGl5NormalOffFps").toDouble(), 1e-6)
+    assertEquals(512L, glMetrics.getValue("result_GfxbenchGl5NormalOffFrames"))
+    assertEquals(12000L, glMetrics.getValue("result_GfxbenchGl5NormalOffLoadTimeMs"))
+    assertEquals(60000L, glMetrics.getValue("result_GfxbenchGl5NormalOffMeasuredTimeMs"))
+    assertEquals(60000L, glMetrics.getValue("result_GfxbenchGl5NormalOffElapsedTimeMs"))
   }
 
   @Test
@@ -542,6 +595,146 @@ class PerfParsersTest {
 
     val sf = "GLES: Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1\n"
     assertTrue(PerfParsers.parseGlesRenderer(sf).startsWith("Google (Virtio-GPU GFXStream)"))
+  }
+
+  @Test
+  fun normalizeGpuNamesAndFormatGpuCard() {
+    assertEquals("unknown", PerfParsers.normalizeGpuNames(emptyList()))
+    assertEquals("unknown", PerfParsers.normalizeGpuNames(listOf("", "   ", "unknown", "UNKNOWN")))
+
+    // Deduplication, trimming, duplicate leading vendor prefix removal, and deterministic sorting.
+    assertEquals(
+      "AMD Radeon RX 6800; Intel UHD Graphics 770; NVIDIA GeForce RTX 3080",
+      PerfParsers.normalizeGpuNames(
+        listOf(
+          "  NVIDIA   GeForce RTX 3080 ",
+          "Intel UHD Graphics 770",
+          "NVIDIA NVIDIA GeForce RTX 3080",
+          "AMD Radeon RX 6800",
+          "Intel Intel UHD Graphics 770",
+          "",
+          "unknown",
+        )
+      ),
+    )
+
+    // formatGpuCard avoids repeating the vendor when name already contains it.
+    assertEquals(
+      "NVIDIA GeForce RTX 3080",
+      PerfParsers.formatGpuCard("NVIDIA Corporation (0x10de)", "NVIDIA GeForce RTX 3080"),
+    )
+    assertEquals(
+      "NVIDIA Quadro T1000",
+      PerfParsers.formatGpuCard("NVIDIA Corporation", "Quadro T1000"),
+    )
+    assertEquals(
+      "AMD Radeon Pro W6800",
+      PerfParsers.formatGpuCard("Advanced Micro Devices, Inc. [AMD/ATI]", "AMD Radeon Pro W6800"),
+    )
+    assertEquals(
+      "AMD Navi 21 [Radeon RX 6800]",
+      PerfParsers.formatGpuCard(
+        "Advanced Micro Devices, Inc. [AMD/ATI] (0x1002)",
+        "Navi 21 [Radeon RX 6800]",
+      ),
+    )
+    assertEquals(
+      "llvmpipe",
+      PerfParsers.formatGpuCard("unknown", "llvmpipe"),
+    )
+    assertEquals("", PerfParsers.formatGpuCard("NVIDIA", "unknown"))
+    assertEquals(200, PerfParsers.normalizeGpuNames(listOf("GPU-" + "X".repeat(250))).length)
+  }
+
+  @Test
+  fun evaluateGuestGpuHealth() {
+    val validSf = "GLES: Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1\n"
+    // Healthy guest: returns null even if transient ANGLE errors occurred.
+    assertNull(
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = validSf,
+        angleInitErrorCountOut = "2\n",
+      )
+    )
+
+    // Healthy SkiaVK RenderEngine without GLES: line:
+    assertNull(
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan device initialized: 1\n",
+      )
+    )
+    // Uninitialized SkiaVK or protected-only line without GLES: is unhealthy:
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan device initialized: 0\n",
+      ),
+    )
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan protected device initialized: 1\n",
+      ),
+    )
+
+    // bootCompleted != 1 with live system_server PID:
+    assertEquals(
+      "sys.boot_completed is not 1",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "0\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = validSf,
+      ),
+    )
+
+    // Dead system_server with bootCompleted == 1:
+    assertEquals(
+      "system_server not running",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "\n",
+        surfaceFlingerGlesOut = validSf,
+      ),
+    )
+
+    // Missing or "unknown" SurfaceFlinger GLES renderer without ANGLE errors (or malformed count):
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "",
+        angleInitErrorCountOut = "0\n",
+      ),
+    )
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "GLES: unknown\n",
+        angleInitErrorCountOut = "not-a-number\n",
+      ),
+    )
+
+    // Unbooted + dead system_server + missing SurfaceFlinger GLES renderer + ANGLE errors:
+    assertEquals(
+      "sys.boot_completed is not 1; system_server not running; SurfaceFlinger reports no GLES renderer; ANGLE Display::initialize errors in logcat (4)",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "0\n",
+        systemServerPidOut = "",
+        surfaceFlingerGlesOut = "",
+        angleInitErrorCountOut = "4\n",
+      ),
+    )
   }
 
   @Test

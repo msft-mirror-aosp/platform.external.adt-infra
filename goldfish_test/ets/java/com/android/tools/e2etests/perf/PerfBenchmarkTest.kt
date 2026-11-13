@@ -31,8 +31,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
-import org.json.JSONObject
 import org.junit.Assert
 import org.junit.Assume
 import org.junit.Before
@@ -44,12 +44,14 @@ import org.junit.runner.RunWith
  * Host-driven graphics performance benchmark suite for the Android Emulator.
  *
  * Replaces the deprecated pytest perf benchmarks with native ETS Tradefed tests:
- * - 3DMark Wild Life / Wild Life Unlimited
- * - GFXBench 5 Vulkan (High, High Offscreen, Normal, Normal Offscreen)
- * - WebGL Aquarium (Chrome 1k and 10k fish via Chrome DevTools Protocol)
+ * - 3DMark Wild Life
+ * - GFXBench 5 Aztec Ruins Normal (Vulkan and OpenGL ES, onscreen and offscreen)
+ * - WebGL Aquarium (Chrome, 1k fish via Chrome DevTools Protocol)
  *
  * Every test captures host RSS/FD footprint, guest MemAvailable/SurfaceFlinger FDs,
- * `result_Info*` tags, and attaches `perf_metrics.json`.
+ * `result_Info*` tags, and attaches `perf_metrics.json`. Pass
+ * `--module-arg PerfBenchmarkTest:set-option:benchmark_timeout_scale:4.0` to scale benchmark
+ * run and focus timeouts when running on software rendering (`-gpu lavapipe`).
  */
 @RunWith(DeviceJUnit4ClassRunner::class)
 class PerfBenchmarkTest : BaseHostJUnit4Test() {
@@ -82,26 +84,55 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   )
   private var mChromePackage: String = PerfBenchmarkSupport.DEFAULT_CHROME_PACKAGE
 
+  @Option(
+    name = "benchmark_timeout_scale",
+    description =
+      "Multiplier applied to benchmark run/focus timeouts (e.g. 4.0 for lavapipe software rendering).",
+  )
+  private var mTimeoutScale: Double = 1.0
+
+  private fun scaled(seconds: Long): Long =
+    (seconds * mTimeoutScale).toLong().coerceIn(seconds, seconds * 100L)
+
   @Before
   fun setUpDevice() {
     PerfBenchmarkSupport.prepareDevice(device)
+    val cacheKey = "${device.serialNumber}|$mPerfLabel"
+    val health =
+      sHealthByDeviceLabel.computeIfAbsent(cacheKey) {
+        val reason = PerfBenchmarkSupport.checkGuestGpuHealthy(device)
+        val tags =
+          if (reason != null) {
+            runCatching { PerfBenchmarkSupport.collectInfoTags(device, mPerfLabel) }
+              .getOrDefault(emptyMap())
+          } else {
+            emptyMap()
+          }
+        GpuHealth(reason = reason, infoTags = tags)
+      }
+    if (health.reason != null) {
+      for ((k, v) in health.infoTags) {
+        if (k.startsWith(PerfParsers.INFO_PREFIX)) {
+          runCatching {
+              val validated = PerfParsers.validateMetric(k, v)
+              metricsRule.addTestMetric(k, PerfBenchmarkSupport.formatMetricValue(validated))
+            }
+            .onFailure { err ->
+              CLog.w("Skipping invalid info metric %s=%s on fail-fast path: %s", k, v, err.message)
+            }
+        }
+      }
+      Assert.fail("Guest GPU stack unusable: ${health.reason}; failing benchmarks on this host.")
+    }
   }
 
   // -------------------------------------------------------------------------
-  // 3DMark Wild Life benchmarks
+  // 3DMark Wild Life benchmark
   // -------------------------------------------------------------------------
 
   @Test
   fun test3dMarkWildLife() {
     run3dMarkBenchmark(scene = "WildLife", xmlFileName = "benchmark_WildLife.xml")
-  }
-
-  @Test
-  fun test3dMarkWildLifeUnlimited() {
-    run3dMarkBenchmark(
-      scene = "WildLifeUnlimited",
-      xmlFileName = "benchmark_WildLifeUnlimited.xml",
-    )
   }
 
   private fun find3dmarkLicenseKey(bundleDir: Path): String {
@@ -265,7 +296,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
             timeoutSec = 60,
           )
 
-          val resultZip = waitFor3dMarkResult(filesDir, THREEDMARK_RUN_TIMEOUT_S)
+          val resultZip = waitFor3dMarkResult(filesDir, scaled(THREEDMARK_RUN_TIMEOUT_S))
           PerfBenchmarkSupport.shellQuiet(device, "touch '$dlcMarker'", 20)
           PerfBenchmarkSupport.captureScreenshot(device, logsRule, slug)
 
@@ -401,18 +432,8 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   }
 
   // -------------------------------------------------------------------------
-  // GFXBench 5 Vulkan benchmarks
+  // GFXBench 5 Aztec Ruins Normal (Vulkan + OpenGL ES) benchmarks
   // -------------------------------------------------------------------------
-
-  @Test
-  fun testGfxbenchVulkan5High() {
-    runGfxbenchBenchmark("vulkan_5_high")
-  }
-
-  @Test
-  fun testGfxbenchVulkan5HighOff() {
-    runGfxbenchBenchmark("vulkan_5_high_off")
-  }
 
   @Test
   fun testGfxbenchVulkan5Normal() {
@@ -422,6 +443,16 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   @Test
   fun testGfxbenchVulkan5NormalOff() {
     runGfxbenchBenchmark("vulkan_5_normal_off")
+  }
+
+  @Test
+  fun testGfxbenchGl5Normal() {
+    runGfxbenchBenchmark("gl_5_normal")
+  }
+
+  @Test
+  fun testGfxbenchGl5NormalOff() {
+    runGfxbenchBenchmark("gl_5_normal_off")
   }
 
   private fun ensureGfxbenchReady(bundleDir: Path) {
@@ -499,7 +530,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       PerfBenchmarkSupport.shellChecked(device, "am start -n $GFXBENCH_MAIN_ACTIVITY", 60)
       Assert.assertTrue(
         "GFXBench MainActivity did not come to foreground",
-        PerfBenchmarkSupport.waitForFocus(device, GFXBENCH_PACKAGE, timeoutSec = 90),
+        PerfBenchmarkSupport.waitForFocus(device, GFXBENCH_PACKAGE, timeoutSec = scaled(90L)),
       )
       Thread.sleep(3_000L)
 
@@ -509,7 +540,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       CLog.i("Starting GFXBench: %s", broadcastCmd)
       PerfBenchmarkSupport.shellChecked(device, broadcastCmd, timeoutSec = 30)
 
-      val source = waitForGfxbenchCompletion(resultsDir, testId, GFXBENCH_RUN_TIMEOUT_S)
+      val source = waitForGfxbenchCompletion(resultsDir, testId, scaled(GFXBENCH_RUN_TIMEOUT_S))
       PerfBenchmarkSupport.captureScreenshot(device, logsRule, slug)
 
       val logcat = PerfBenchmarkSupport.logcatDumpQuiet(device)
@@ -671,11 +702,10 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       openAquariumUrl(1000)
 
       val metricsOut = linkedMapOf<String, Number>()
-      val fpsByLabel = linkedMapOf<String, List<Double>>()
 
       val cdp =
         try {
-          Cdp.connect(port = forwardPort, timeoutMs = 90_000L) { target ->
+          Cdp.connect(port = forwardPort, timeoutMs = scaled(90L) * 1000L) { target ->
             target.optString("type") == "page" &&
               target.optString("url").contains("aquarium", ignoreCase = true)
           }
@@ -684,23 +714,12 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
           throw AssertionError("unreachable")
         }
 
+      var samples: List<Double> = emptyList()
       var gfxinfo = ""
       cdp.use { session ->
         try {
-          fpsByLabel["1k"] = sampleAquariumFps(session, expectedFish = 1000, label = "1k")
+          samples = sampleAquariumFps(session, expectedFish = 1000, label = "1k")
           PerfBenchmarkSupport.captureScreenshot(device, logsRule, "webgl_1k")
-
-          val url10k = mAquariumUrl.replace("{fish}", "10000")
-          runCatching {
-              session.call("Page.navigate", JSONObject().put("url", url10k))
-            }
-            .onFailure { err ->
-              CLog.w("CDP Page.navigate failed (%s), falling back to am start", err.message)
-              openAquariumUrl(10000)
-            }
-
-          fpsByLabel["10k"] = sampleAquariumFps(session, expectedFish = 10000, label = "10k")
-          PerfBenchmarkSupport.captureScreenshot(device, logsRule, "webgl_10k")
         } finally {
           // Capture dumpsys gfxinfo while Chrome is still alive and in the foreground.
           gfxinfo =
@@ -719,17 +738,13 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
         ByteArrayInputStreamSource(logcat.toByteArray(StandardCharsets.UTF_8)),
       )
 
-      var recorded = false
-      for ((label, samples) in fpsByLabel) {
-        val med = PerfParsers.median(samples) ?: continue
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "${label}Fps")] =
-          Math.round(med * 100.0) / 100.0
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "${label}FpsMin")] =
-          Math.round(samples.min() * 100.0) / 100.0
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "${label}Samples")] = samples.size
-        recorded = true
-      }
-      Assert.assertTrue("WebGL aquarium produced no fps samples over DevTools", recorded)
+      val med = PerfParsers.median(samples)
+      Assert.assertNotNull("WebGL aquarium produced no fps samples over DevTools", med)
+      metricsOut[PerfParsers.metricName("WebGlAquarium", "Fps")] =
+        Math.round(med!! * 100.0) / 100.0
+      metricsOut[PerfParsers.metricName("WebGlAquarium", "FpsMin")] =
+        Math.round(samples.min() * 100.0) / 100.0
+      metricsOut[PerfParsers.metricName("WebGlAquarium", "Samples")] = samples.size
 
       val hwui = PerfParsers.parseGfxinfo(gfxinfo)
       hwui.totalFrames?.let {
@@ -786,6 +801,13 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   }
 
   companion object {
+    private data class GpuHealth(
+      val reason: String?,
+      val infoTags: Map<String, String>,
+    )
+
+    private val sHealthByDeviceLabel = ConcurrentHashMap<String, GpuHealth>()
+
     private const val THREEDMARK_PACKAGE = "com.futuremark.dmandroid.application"
     private const val THREEDMARK_ACTIVITY =
       "$THREEDMARK_PACKAGE/com.futuremark.dmandroid.application.BenchmarkLauncherActivity"
@@ -808,8 +830,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       listOf("XXX", "TestSession", "ActivityManager", "BroadcastQueue")
     private const val GFXBENCH_APK = "gfxbench_vulkan-5.1.5+corporate.apk"
     private const val GFXBENCH_DATA_DIR = "data"
-    private val GFXBENCH_SCENE_XMLS =
-      listOf("gfx/scene5_high/scene_5.xml", "gfx/scene5_normal/scene_5.xml")
+    private val GFXBENCH_SCENE_XMLS = listOf("gfx/scene5_normal/scene_5.xml")
     private const val GFXBENCH_REQUIRED_FREE_GB = 3.0
     private const val GFXBENCH_RUN_TIMEOUT_S = 15L * 60L
 

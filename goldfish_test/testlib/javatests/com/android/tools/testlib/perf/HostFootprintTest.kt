@@ -47,7 +47,7 @@ class HostFootprintTest {
 
     val metrics =
       HostFootprint.computeFootprintMetrics(
-        testPrefix = "GfxbenchVulkan5High",
+        testPrefix = "GfxbenchVulkan5Normal",
         baseline = baseline,
         peak = peak,
         postClose = postClose,
@@ -57,18 +57,18 @@ class HostFootprintTest {
         guestSurfaceFlingerFdPostClose = 52,
       )
 
-    assertEquals(1000.12, metrics["result_GfxbenchVulkan5HighHostRssBaselineMb"])
-    assertEquals(1500.46, metrics["result_GfxbenchVulkan5HighHostRssPeakMb"])
-    assertEquals(1050.62, metrics["result_GfxbenchVulkan5HighHostRssPostCloseMb"])
-    assertEquals(50.5, metrics["result_GfxbenchVulkan5HighHostRssDeltaMb"])
-    assertEquals(100, metrics["result_GfxbenchVulkan5HighHostFdBaseline"])
-    assertEquals(180, metrics["result_GfxbenchVulkan5HighHostFdPeak"])
-    assertEquals(112, metrics["result_GfxbenchVulkan5HighHostFdPostClose"])
-    assertEquals(12, metrics["result_GfxbenchVulkan5HighHostFdDelta"])
-    assertEquals(3200.5, metrics["result_GfxbenchVulkan5HighGuestMemAvailableBaselineMb"])
-    assertEquals(3180.25, metrics["result_GfxbenchVulkan5HighGuestMemAvailablePostCloseMb"])
-    assertEquals(50, metrics["result_GfxbenchVulkan5HighGuestSurfaceFlingerFdBaseline"])
-    assertEquals(52, metrics["result_GfxbenchVulkan5HighGuestSurfaceFlingerFdPostClose"])
+    assertEquals(1000.12, metrics["result_GfxbenchVulkan5NormalHostRssBaselineMb"])
+    assertEquals(1500.46, metrics["result_GfxbenchVulkan5NormalHostRssPeakMb"])
+    assertEquals(1050.62, metrics["result_GfxbenchVulkan5NormalHostRssPostCloseMb"])
+    assertEquals(50.5, metrics["result_GfxbenchVulkan5NormalHostRssDeltaMb"])
+    assertEquals(100, metrics["result_GfxbenchVulkan5NormalHostFdBaseline"])
+    assertEquals(180, metrics["result_GfxbenchVulkan5NormalHostFdPeak"])
+    assertEquals(112, metrics["result_GfxbenchVulkan5NormalHostFdPostClose"])
+    assertEquals(12, metrics["result_GfxbenchVulkan5NormalHostFdDelta"])
+    assertEquals(3200.5, metrics["result_GfxbenchVulkan5NormalGuestMemAvailableBaselineMb"])
+    assertEquals(3180.25, metrics["result_GfxbenchVulkan5NormalGuestMemAvailablePostCloseMb"])
+    assertEquals(50, metrics["result_GfxbenchVulkan5NormalGuestSurfaceFlingerFdBaseline"])
+    assertEquals(52, metrics["result_GfxbenchVulkan5NormalGuestSurfaceFlingerFdPostClose"])
     assertEquals(12, metrics.size)
   }
 

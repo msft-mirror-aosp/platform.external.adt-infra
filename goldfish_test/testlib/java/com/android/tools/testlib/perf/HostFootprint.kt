@@ -62,6 +62,18 @@ object HostFootprint {
     return HostSample(rssMb = rssMb, fdCount = fdCount)
   }
 
+  /** Queries OSHI `hardware.graphicsCards` and returns a normalized `"; "`-joined GPU string. */
+  fun sampleHostGpu(): String {
+    return runCatching {
+        val cards =
+          SystemInfo().hardware.graphicsCards.map { card ->
+            PerfParsers.formatGpuCard(card.vendor, card.name)
+          }
+        PerfParsers.normalizeGpuNames(cards)
+      }
+      .getOrDefault("unknown")
+  }
+
   private fun round2(v: Double): Double = round(v * 100.0) / 100.0
 
   /** Computes `result_<TestPrefix>Host...` / `...Guest...` metrics from footprint samples. */
@@ -137,7 +149,7 @@ object HostFootprint {
  * ... run benchmark ...
  * sampler.stopPeakSampling()
  * sampler.postClose()
- * val metrics = sampler.metrics("GfxbenchVulkan5High")
+ * val metrics = sampler.metrics("GfxbenchVulkan5Normal")
  * ```
  */
 class HostFootprintSampler(
