@@ -33,7 +33,6 @@ import java.nio.file.Paths
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
-import org.json.JSONObject
 import org.junit.Assert
 import org.junit.Assume
 import org.junit.Before
@@ -45,9 +44,9 @@ import org.junit.runner.RunWith
  * Host-driven graphics performance benchmark suite for the Android Emulator.
  *
  * Replaces the deprecated pytest perf benchmarks with native ETS Tradefed tests:
- * - 3DMark Wild Life / Wild Life Unlimited
- * - GFXBench 5 Vulkan (High, High Offscreen, Normal, Normal Offscreen)
- * - WebGL Aquarium (Chrome 1k and 10k fish via Chrome DevTools Protocol)
+ * - 3DMark Wild Life
+ * - GFXBench 5 Aztec Ruins Normal (Vulkan and OpenGL ES, onscreen and offscreen)
+ * - WebGL Aquarium (Chrome, 1k fish via Chrome DevTools Protocol)
  *
  * Every test captures host RSS/FD footprint, guest MemAvailable/SurfaceFlinger FDs,
  * `result_Info*` tags, and attaches `perf_metrics.json`. Pass
@@ -128,20 +127,12 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   }
 
   // -------------------------------------------------------------------------
-  // 3DMark Wild Life benchmarks
+  // 3DMark Wild Life benchmark
   // -------------------------------------------------------------------------
 
   @Test
   fun test3dMarkWildLife() {
     run3dMarkBenchmark(scene = "WildLife", xmlFileName = "benchmark_WildLife.xml")
-  }
-
-  @Test
-  fun test3dMarkWildLifeUnlimited() {
-    run3dMarkBenchmark(
-      scene = "WildLifeUnlimited",
-      xmlFileName = "benchmark_WildLifeUnlimited.xml",
-    )
   }
 
   private fun find3dmarkLicenseKey(bundleDir: Path): String {
@@ -441,18 +432,8 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   }
 
   // -------------------------------------------------------------------------
-  // GFXBench 5 Vulkan benchmarks
+  // GFXBench 5 Aztec Ruins Normal (Vulkan + OpenGL ES) benchmarks
   // -------------------------------------------------------------------------
-
-  @Test
-  fun testGfxbenchVulkan5High() {
-    runGfxbenchBenchmark("vulkan_5_high")
-  }
-
-  @Test
-  fun testGfxbenchVulkan5HighOff() {
-    runGfxbenchBenchmark("vulkan_5_high_off")
-  }
 
   @Test
   fun testGfxbenchVulkan5Normal() {
@@ -462,6 +443,16 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   @Test
   fun testGfxbenchVulkan5NormalOff() {
     runGfxbenchBenchmark("vulkan_5_normal_off")
+  }
+
+  @Test
+  fun testGfxbenchGl5Normal() {
+    runGfxbenchBenchmark("gl_5_normal")
+  }
+
+  @Test
+  fun testGfxbenchGl5NormalOff() {
+    runGfxbenchBenchmark("gl_5_normal_off")
   }
 
   private fun ensureGfxbenchReady(bundleDir: Path) {
@@ -711,7 +702,6 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       openAquariumUrl(1000)
 
       val metricsOut = linkedMapOf<String, Number>()
-      val fpsByLabel = linkedMapOf<String, List<Double>>()
 
       val cdp =
         try {
@@ -724,23 +714,12 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
           throw AssertionError("unreachable")
         }
 
+      var samples: List<Double> = emptyList()
       var gfxinfo = ""
       cdp.use { session ->
         try {
-          fpsByLabel["1k"] = sampleAquariumFps(session, expectedFish = 1000, label = "1k")
+          samples = sampleAquariumFps(session, expectedFish = 1000, label = "1k")
           PerfBenchmarkSupport.captureScreenshot(device, logsRule, "webgl_1k")
-
-          val url10k = mAquariumUrl.replace("{fish}", "10000")
-          runCatching {
-              session.call("Page.navigate", JSONObject().put("url", url10k))
-            }
-            .onFailure { err ->
-              CLog.w("CDP Page.navigate failed (%s), falling back to am start", err.message)
-              openAquariumUrl(10000)
-            }
-
-          fpsByLabel["10k"] = sampleAquariumFps(session, expectedFish = 10000, label = "10k")
-          PerfBenchmarkSupport.captureScreenshot(device, logsRule, "webgl_10k")
         } finally {
           // Capture dumpsys gfxinfo while Chrome is still alive and in the foreground.
           gfxinfo =
@@ -759,17 +738,13 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
         ByteArrayInputStreamSource(logcat.toByteArray(StandardCharsets.UTF_8)),
       )
 
-      var recorded = false
-      for ((label, samples) in fpsByLabel) {
-        val med = PerfParsers.median(samples) ?: continue
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "${label}Fps")] =
-          Math.round(med * 100.0) / 100.0
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "${label}FpsMin")] =
-          Math.round(samples.min() * 100.0) / 100.0
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "${label}Samples")] = samples.size
-        recorded = true
-      }
-      Assert.assertTrue("WebGL aquarium produced no fps samples over DevTools", recorded)
+      val med = PerfParsers.median(samples)
+      Assert.assertNotNull("WebGL aquarium produced no fps samples over DevTools", med)
+      metricsOut[PerfParsers.metricName("WebGlAquarium", "Fps")] =
+        Math.round(med!! * 100.0) / 100.0
+      metricsOut[PerfParsers.metricName("WebGlAquarium", "FpsMin")] =
+        Math.round(samples.min() * 100.0) / 100.0
+      metricsOut[PerfParsers.metricName("WebGlAquarium", "Samples")] = samples.size
 
       val hwui = PerfParsers.parseGfxinfo(gfxinfo)
       hwui.totalFrames?.let {
@@ -855,8 +830,7 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       listOf("XXX", "TestSession", "ActivityManager", "BroadcastQueue")
     private const val GFXBENCH_APK = "gfxbench_vulkan-5.1.5+corporate.apk"
     private const val GFXBENCH_DATA_DIR = "data"
-    private val GFXBENCH_SCENE_XMLS =
-      listOf("gfx/scene5_high/scene_5.xml", "gfx/scene5_normal/scene_5.xml")
+    private val GFXBENCH_SCENE_XMLS = listOf("gfx/scene5_normal/scene_5.xml")
     private const val GFXBENCH_REQUIRED_FREE_GB = 3.0
     private const val GFXBENCH_RUN_TIMEOUT_S = 15L * 60L
 

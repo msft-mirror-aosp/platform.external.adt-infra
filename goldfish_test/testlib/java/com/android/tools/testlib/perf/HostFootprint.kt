@@ -149,7 +149,7 @@ object HostFootprint {
  * ... run benchmark ...
  * sampler.stopPeakSampling()
  * sampler.postClose()
- * val metrics = sampler.metrics("GfxbenchVulkan5High")
+ * val metrics = sampler.metrics("GfxbenchVulkan5Normal")
  * ```
  */
 class HostFootprintSampler(

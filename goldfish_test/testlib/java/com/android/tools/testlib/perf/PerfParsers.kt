@@ -123,7 +123,7 @@ object PerfParsers {
   // -------------------------------------------------------------------------
 
   /**
-   * Turns `vulkan_5_high_off` into `Vulkan5HighOff`.
+   * Turns `vulkan_5_normal_off` into `Vulkan5NormalOff`.
    *
    * Non-alphanumeric characters act as separators. Already capitalized parts keep their inner
    * casing (`WildLife` -> `WildLife`).

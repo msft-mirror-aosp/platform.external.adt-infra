@@ -123,12 +123,26 @@ class PerfParsersTest {
 
   @Test
   fun camelCaseAndMetricName() {
-    assertEquals("Vulkan5HighOff", PerfParsers.camelCase("vulkan_5_high_off"))
+    assertEquals("Vulkan5NormalOff", PerfParsers.camelCase("vulkan_5_normal_off"))
+    assertEquals("Gl5Normal", PerfParsers.camelCase("gl_5_normal"))
+    assertEquals("Gl5NormalOff", PerfParsers.camelCase("gl_5_normal_off"))
+    assertEquals("GfxbenchVulkan5Normal", PerfParsers.camelCase("gfxbench_vulkan_5_normal"))
+    assertEquals("GfxbenchVulkan5NormalOff", PerfParsers.camelCase("gfxbench_vulkan_5_normal_off"))
+    assertEquals("GfxbenchGl5Normal", PerfParsers.camelCase("gfxbench_gl_5_normal"))
+    assertEquals("GfxbenchGl5NormalOff", PerfParsers.camelCase("gfxbench_gl_5_normal_off"))
     assertEquals("WildLife", PerfParsers.camelCase("WildLife"))
-    assertEquals("3DMarkWildLifeUnlimited", PerfParsers.camelCase("3DMark_WildLifeUnlimited"))
+    assertEquals("3DMarkWildLife", PerfParsers.camelCase("3DMark_WildLife"))
     assertEquals(
-      "result_GfxbenchVulkan5High",
-      PerfParsers.metricName("gfxbench", "vulkan_5_high"),
+      "result_GfxbenchVulkan5Normal",
+      PerfParsers.metricName("gfxbench", "vulkan_5_normal"),
+    )
+    assertEquals(
+      "result_GfxbenchGl5Normal",
+      PerfParsers.metricName("gfxbench", "gl_5_normal"),
+    )
+    assertEquals(
+      "result_GfxbenchGl5NormalOff",
+      PerfParsers.metricName("gfxbench", "gl_5_normal_off"),
     )
   }
 
@@ -184,6 +198,45 @@ class PerfParsersTest {
     assertEquals(4.44, metrics.getValue("result_GfxbenchVulkan5HighFps").toDouble(), 0.01)
     assertEquals(287L, metrics.getValue("result_GfxbenchVulkan5HighFrames"))
     assertEquals(73810L, metrics.getValue("result_GfxbenchVulkan5HighLoadTimeMs"))
+
+    val glDoc =
+      """
+      {
+        "results": [
+          {
+            "test_id": "gl_5_normal_off",
+            "score": 512.5,
+            "unit": "frames",
+            "status": "OK",
+            "error_string": "",
+            "load_time": 12000,
+            "measured_time": 60000,
+            "elapsed_time": 60000,
+            "gfx_result": {"fps": 8.0, "frame_count": 512}
+          }
+        ]
+      }
+      """
+        .trimIndent()
+    val glMetrics =
+      PerfParsers.gfxbenchMetrics(PerfParsers.parseGfxbenchResults(glDoc), "gl_5_normal_off")
+    assertEquals(
+      setOf(
+        "result_GfxbenchGl5NormalOffScore",
+        "result_GfxbenchGl5NormalOffFps",
+        "result_GfxbenchGl5NormalOffFrames",
+        "result_GfxbenchGl5NormalOffLoadTimeMs",
+        "result_GfxbenchGl5NormalOffMeasuredTimeMs",
+        "result_GfxbenchGl5NormalOffElapsedTimeMs",
+      ),
+      glMetrics.keys,
+    )
+    assertEquals(512.5, glMetrics.getValue("result_GfxbenchGl5NormalOffScore").toDouble(), 1e-6)
+    assertEquals(8.0, glMetrics.getValue("result_GfxbenchGl5NormalOffFps").toDouble(), 1e-6)
+    assertEquals(512L, glMetrics.getValue("result_GfxbenchGl5NormalOffFrames"))
+    assertEquals(12000L, glMetrics.getValue("result_GfxbenchGl5NormalOffLoadTimeMs"))
+    assertEquals(60000L, glMetrics.getValue("result_GfxbenchGl5NormalOffMeasuredTimeMs"))
+    assertEquals(60000L, glMetrics.getValue("result_GfxbenchGl5NormalOffElapsedTimeMs"))
   }
 
   @Test
