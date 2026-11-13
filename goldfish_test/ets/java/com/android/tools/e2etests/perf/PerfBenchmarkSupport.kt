@@ -27,6 +27,7 @@ import com.android.tradefed.testtype.DeviceJUnit4ClassRunner.TestLogData
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner.TestMetrics
 import com.android.tradefed.util.CommandStatus
 import java.io.IOException
+import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -311,6 +312,23 @@ internal object PerfBenchmarkSupport {
       .onFailure { err -> CLog.w("Screenshot '%s' failed: %s", tag, err.message) }
   }
 
+  fun hostName(): String {
+    return runCatching {
+        InetAddress.getLocalHost()
+          .hostName
+          ?.trim()
+          ?.lowercase(Locale.US)
+          ?.takeIf { it.isNotEmpty() }
+          ?: "unknown"
+      }
+      .getOrDefault("unknown")
+  }
+
+  /**
+   * Collects `result_Info*` tags for Tradefed metrics and `perf_metrics.json`. Note that
+   * `result_InfoGuestRenderer` may embed driver versions, so `result_InfoHostGpu` is the stable
+   * key for splitting series by GPU.
+   */
   fun collectInfoTags(
     device: ITestDevice,
     matrixRow: String,
@@ -325,22 +343,26 @@ internal object PerfBenchmarkSupport {
         }
         .getOrDefault("unknown")
     val guestApi = runCatching { device.apiLevel.toString() }.getOrDefault("unknown")
+    val guestRenderer =
+      runCatching {
+          val sf = shellQuiet(device, "dumpsys SurfaceFlinger | grep GLES:", timeoutSec = 15)
+          PerfParsers.parseGlesRenderer(sf).trim().take(200).ifEmpty { "unknown" }
+        }
+        .getOrDefault("unknown")
 
     tags["result_InfoHostOs"] = hostOsLabel()
     tags["result_InfoHostBuild"] = osVersion
+    tags["result_InfoHostName"] = hostName()
+    tags["result_InfoHostGpu"] = HostFootprint.sampleHostGpu().take(200).ifEmpty { "unknown" }
     tags["result_InfoGuestBuild"] = guestBuild
     tags["result_InfoGuestApi"] = guestApi
+    tags["result_InfoGuestRenderer"] = guestRenderer
     tags["result_InfoMatrixRow"] = matrixRow.trim().ifEmpty { "local" }
 
-    // Additional structured info for perf_metrics.json (non-fatal if unavailable).
-    val infoDetails = linkedMapOf<String, String>()
-    runCatching {
-      val sf = shellQuiet(device, "dumpsys SurfaceFlinger | grep GLES:", timeoutSec = 15)
-      PerfParsers.parseGlesRenderer(sf).takeIf { it.isNotEmpty() }?.let {
-        infoDetails["HostGpuRenderer"] = it
-      }
+    // Retain HostGpuRenderer in perf_metrics.json info block for backward compatibility.
+    if (guestRenderer != "unknown") {
+      tags["HostGpuRenderer"] = guestRenderer
     }
-    tags.putAll(infoDetails)
     return tags
   }
 

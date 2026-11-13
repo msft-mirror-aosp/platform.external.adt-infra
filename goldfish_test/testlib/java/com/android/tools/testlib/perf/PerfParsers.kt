@@ -106,6 +106,13 @@ object PerfParsers {
   private val BUILD_ID_SUFFIX_RE = Regex("\\s*\\(build_id[^)]*\\)")
   private val GETPROP_RE = Regex("^\\[([^\\]]+)\\]:\\s*\\[(.*?)\\]\\s*$", RegexOption.MULTILINE)
   private val GLES_RENDERER_RE = Regex("^\\s*GLES:\\s*(.+?)\\s*$", RegexOption.MULTILINE)
+  private val VENDOR_NOISE_RE =
+    Regex(
+      "\\b(corporation|corp\\.?|inc\\.?|incorporated|co\\.?|ltd\\.?|limited|technology|technologies|computer)\\b|\\([^)]*\\)|\\[[^\\]]*\\]",
+      RegexOption.IGNORE_CASE,
+    )
+  private val AMD_VENDOR_RE = Regex("advanced\\s+micro\\s+devices", RegexOption.IGNORE_CASE)
+  private val DUPLICATE_LEADING_WORD_RE = Regex("^(\\S+)\\s+\\1\\b", RegexOption.IGNORE_CASE)
 
   private val gson: Gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
 
@@ -1005,6 +1012,59 @@ object PerfParsers {
 
   fun parseGlesRenderer(dumpsysSurfaceflinger: String): String {
     return GLES_RENDERER_RE.find(dumpsysSurfaceflinger)?.groupValues?.get(1) ?: ""
+  }
+
+  /**
+   * Formats a single GPU card's [vendor] and [name] into `"<vendor> <name>"` only when [name] does
+   * not already include the vendor token (avoiding `"NVIDIA NVIDIA ..."`).
+   */
+  fun formatGpuCard(vendor: String?, name: String?): String {
+    val cleanName = (name ?: "").trim().replace(Regex("\\s+"), " ")
+    if (cleanName.isEmpty() || cleanName.equals("unknown", ignoreCase = true)) return ""
+    val cleanVendor =
+      (vendor ?: "")
+        .replace(AMD_VENDOR_RE, "AMD")
+        .replace(VENDOR_NOISE_RE, " ")
+        .replace(Regex("[,.;:]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+    if (
+      cleanVendor.isEmpty() ||
+        cleanVendor.equals("unknown", ignoreCase = true) ||
+        cleanVendor.startsWith("0x", ignoreCase = true)
+    ) {
+      return cleanName
+    }
+    val vendorToken = cleanVendor.substringBefore(' ')
+    if (
+      cleanName.contains(cleanVendor, ignoreCase = true) ||
+        (vendorToken.length >= 3 && cleanName.contains(vendorToken, ignoreCase = true))
+    ) {
+      return cleanName
+    }
+    return "$cleanVendor $cleanName"
+  }
+
+  /**
+   * Normalizes a list of GPU names (trimming whitespace, collapsing duplicate leading vendor
+   * prefixes like `"NVIDIA NVIDIA ..."`, de-duplicating, and sorting deterministically) into a
+   * `"; "`-joined string (capped at 200 characters), or `"unknown"` when no valid GPU names are
+   * present.
+   */
+  fun normalizeGpuNames(names: List<String>): String {
+    val normalized =
+      names
+        .asSequence()
+        .map { raw ->
+          var cleaned = raw.trim().replace(Regex("\\s+"), " ")
+          while (DUPLICATE_LEADING_WORD_RE.containsMatchIn(cleaned)) {
+            cleaned = DUPLICATE_LEADING_WORD_RE.replace(cleaned, "\$1")
+          }
+          cleaned
+        }
+        .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+        .toSortedSet()
+    return if (normalized.isEmpty()) "unknown" else normalized.joinToString("; ").take(200)
   }
 
   data class WebGlSample(val fps: Double?, val fish: Long?)

@@ -545,6 +545,55 @@ class PerfParsersTest {
   }
 
   @Test
+  fun normalizeGpuNamesAndFormatGpuCard() {
+    assertEquals("unknown", PerfParsers.normalizeGpuNames(emptyList()))
+    assertEquals("unknown", PerfParsers.normalizeGpuNames(listOf("", "   ", "unknown", "UNKNOWN")))
+
+    // Deduplication, trimming, duplicate leading vendor prefix removal, and deterministic sorting.
+    assertEquals(
+      "AMD Radeon RX 6800; Intel UHD Graphics 770; NVIDIA GeForce RTX 3080",
+      PerfParsers.normalizeGpuNames(
+        listOf(
+          "  NVIDIA   GeForce RTX 3080 ",
+          "Intel UHD Graphics 770",
+          "NVIDIA NVIDIA GeForce RTX 3080",
+          "AMD Radeon RX 6800",
+          "Intel Intel UHD Graphics 770",
+          "",
+          "unknown",
+        )
+      ),
+    )
+
+    // formatGpuCard avoids repeating the vendor when name already contains it.
+    assertEquals(
+      "NVIDIA GeForce RTX 3080",
+      PerfParsers.formatGpuCard("NVIDIA Corporation (0x10de)", "NVIDIA GeForce RTX 3080"),
+    )
+    assertEquals(
+      "NVIDIA Quadro T1000",
+      PerfParsers.formatGpuCard("NVIDIA Corporation", "Quadro T1000"),
+    )
+    assertEquals(
+      "AMD Radeon Pro W6800",
+      PerfParsers.formatGpuCard("Advanced Micro Devices, Inc. [AMD/ATI]", "AMD Radeon Pro W6800"),
+    )
+    assertEquals(
+      "AMD Navi 21 [Radeon RX 6800]",
+      PerfParsers.formatGpuCard(
+        "Advanced Micro Devices, Inc. [AMD/ATI] (0x1002)",
+        "Navi 21 [Radeon RX 6800]",
+      ),
+    )
+    assertEquals(
+      "llvmpipe",
+      PerfParsers.formatGpuCard("unknown", "llvmpipe"),
+    )
+    assertEquals("", PerfParsers.formatGpuCard("NVIDIA", "unknown"))
+    assertEquals(200, PerfParsers.normalizeGpuNames(listOf("GPU-" + "X".repeat(250))).length)
+  }
+
+  @Test
   fun webGlAquariumSampleHandlesArrayAndScalarFish() {
     val withArrayFish =
       PerfParsers.parseWebGlAquariumSample(
