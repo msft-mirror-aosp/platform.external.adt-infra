@@ -97,6 +97,76 @@ internal object PerfBenchmarkSupport {
     }
   }
 
+  private fun probeShell(device: ITestDevice, command: String, timeoutSec: Long = 15): String? {
+    val res =
+      runCatching { device.executeShellV2Command(command, timeoutSec, TimeUnit.SECONDS, 0) }
+        .onFailure { err ->
+          CLog.w("Guest GPU health probe '%s' threw exception: %s", command, err.message)
+        }
+        .getOrNull() ?: return null
+    if (res.status != CommandStatus.SUCCESS) {
+      CLog.w(
+        "Guest GPU health probe '%s' inconclusive (status=%s, rc=%s)",
+        command,
+        res.status,
+        res.exitCode,
+      )
+      return null
+    }
+    return res.stdout ?: ""
+  }
+
+  /**
+   * Probes whether the guest `system_server` and `SurfaceFlinger` GLES/Vulkan stack are alive.
+   *
+   * Retries once after 3s if the first attempt is inconclusive or reports an unhealthy state, and
+   * only returns a failure reason when the second attempt succeeds and still reports unhealthy.
+   */
+  fun checkGuestGpuHealthy(device: ITestDevice): String? {
+    for (attempt in 1..2) {
+      val bootCompleted = probeShell(device, "getprop sys.boot_completed")
+      val systemServerPid = probeShell(device, "pidof system_server || true")
+      val sfOut =
+        probeShell(
+          device,
+          "dumpsys SurfaceFlinger | grep -E 'GLES:|Vulkan device initialized:' || true",
+        )
+      if (bootCompleted != null && systemServerPid != null && sfOut != null) {
+        val preliminary =
+          PerfParsers.evaluateGuestGpuHealth(
+            bootCompleted = bootCompleted,
+            systemServerPidOut = systemServerPid,
+            surfaceFlingerGlesOut = sfOut,
+          )
+        if (preliminary == null) return null
+        if (attempt == 2) {
+          val angleErrors =
+            probeShell(
+              device,
+              "logcat -d -s libEGL:E ANGLE:E | grep -c 'Display::initialize error' || true",
+            ) ?: ""
+          return PerfParsers.evaluateGuestGpuHealth(
+            bootCompleted = bootCompleted,
+            systemServerPidOut = systemServerPid,
+            surfaceFlingerGlesOut = sfOut,
+            angleInitErrorCountOut = angleErrors,
+          )
+        }
+        CLog.w(
+          "Guest GPU health probe attempt 1 reported unhealthy (%s); re-probing in 3s...",
+          preliminary,
+        )
+      } else if (attempt == 1) {
+        CLog.w("Guest GPU health probe attempt 1 was inconclusive; retrying in 3s...")
+      }
+      if (attempt == 1) {
+        Thread.sleep(3_000L)
+      }
+    }
+    CLog.w("Guest GPU health probes were inconclusive after retry; proceeding as healthy.")
+    return null
+  }
+
   fun shellQuiet(device: ITestDevice, command: String, timeoutSec: Long = 60): String {
     val res = device.executeShellV2Command(command, timeoutSec, TimeUnit.SECONDS, 0)
     return res.stdout ?: ""

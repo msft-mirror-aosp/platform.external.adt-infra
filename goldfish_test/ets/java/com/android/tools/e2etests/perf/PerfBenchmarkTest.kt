@@ -31,6 +31,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
 import org.junit.Assert
@@ -97,6 +98,33 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   @Before
   fun setUpDevice() {
     PerfBenchmarkSupport.prepareDevice(device)
+    val cacheKey = "${device.serialNumber}|$mPerfLabel"
+    val health =
+      sHealthByDeviceLabel.computeIfAbsent(cacheKey) {
+        val reason = PerfBenchmarkSupport.checkGuestGpuHealthy(device)
+        val tags =
+          if (reason != null) {
+            runCatching { PerfBenchmarkSupport.collectInfoTags(device, mPerfLabel) }
+              .getOrDefault(emptyMap())
+          } else {
+            emptyMap()
+          }
+        GpuHealth(reason = reason, infoTags = tags)
+      }
+    if (health.reason != null) {
+      for ((k, v) in health.infoTags) {
+        if (k.startsWith(PerfParsers.INFO_PREFIX)) {
+          runCatching {
+              val validated = PerfParsers.validateMetric(k, v)
+              metricsRule.addTestMetric(k, PerfBenchmarkSupport.formatMetricValue(validated))
+            }
+            .onFailure { err ->
+              CLog.w("Skipping invalid info metric %s=%s on fail-fast path: %s", k, v, err.message)
+            }
+        }
+      }
+      Assert.fail("Guest GPU stack unusable: ${health.reason}; failing benchmarks on this host.")
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -798,6 +826,13 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
   }
 
   companion object {
+    private data class GpuHealth(
+      val reason: String?,
+      val infoTags: Map<String, String>,
+    )
+
+    private val sHealthByDeviceLabel = ConcurrentHashMap<String, GpuHealth>()
+
     private const val THREEDMARK_PACKAGE = "com.futuremark.dmandroid.application"
     private const val THREEDMARK_ACTIVITY =
       "$THREEDMARK_PACKAGE/com.futuremark.dmandroid.application.BenchmarkLauncherActivity"

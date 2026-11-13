@@ -594,6 +594,97 @@ class PerfParsersTest {
   }
 
   @Test
+  fun evaluateGuestGpuHealth() {
+    val validSf = "GLES: Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1\n"
+    // Healthy guest: returns null even if transient ANGLE errors occurred.
+    assertNull(
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = validSf,
+        angleInitErrorCountOut = "2\n",
+      )
+    )
+
+    // Healthy SkiaVK RenderEngine without GLES: line:
+    assertNull(
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan device initialized: 1\n",
+      )
+    )
+    // Uninitialized SkiaVK or protected-only line without GLES: is unhealthy:
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan device initialized: 0\n",
+      ),
+    )
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan protected device initialized: 1\n",
+      ),
+    )
+
+    // bootCompleted != 1 with live system_server PID:
+    assertEquals(
+      "sys.boot_completed is not 1",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "0\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = validSf,
+      ),
+    )
+
+    // Dead system_server with bootCompleted == 1:
+    assertEquals(
+      "system_server not running",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "\n",
+        surfaceFlingerGlesOut = validSf,
+      ),
+    )
+
+    // Missing or "unknown" SurfaceFlinger GLES renderer without ANGLE errors (or malformed count):
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "",
+        angleInitErrorCountOut = "0\n",
+      ),
+    )
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "GLES: unknown\n",
+        angleInitErrorCountOut = "not-a-number\n",
+      ),
+    )
+
+    // Unbooted + dead system_server + missing SurfaceFlinger GLES renderer + ANGLE errors:
+    assertEquals(
+      "sys.boot_completed is not 1; system_server not running; SurfaceFlinger reports no GLES renderer; ANGLE Display::initialize errors in logcat (4)",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "0\n",
+        systemServerPidOut = "",
+        surfaceFlingerGlesOut = "",
+        angleInitErrorCountOut = "4\n",
+      ),
+    )
+  }
+
+  @Test
   fun webGlAquariumSampleHandlesArrayAndScalarFish() {
     val withArrayFish =
       PerfParsers.parseWebGlAquariumSample(

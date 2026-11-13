@@ -106,6 +106,8 @@ object PerfParsers {
   private val BUILD_ID_SUFFIX_RE = Regex("\\s*\\(build_id[^)]*\\)")
   private val GETPROP_RE = Regex("^\\[([^\\]]+)\\]:\\s*\\[(.*?)\\]\\s*$", RegexOption.MULTILINE)
   private val GLES_RENDERER_RE = Regex("^\\s*GLES:\\s*(.+?)\\s*$", RegexOption.MULTILINE)
+  private val VULKAN_INITIALIZED_RE =
+    Regex("^\\s*Vulkan device initialized:\\s*(1|true)\\b", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
   private val VENDOR_NOISE_RE =
     Regex(
       "\\b(corporation|corp\\.?|inc\\.?|incorporated|co\\.?|ltd\\.?|limited|technology|technologies|computer)\\b|\\([^)]*\\)|\\[[^\\]]*\\]",
@@ -1012,6 +1014,41 @@ object PerfParsers {
 
   fun parseGlesRenderer(dumpsysSurfaceflinger: String): String {
     return GLES_RENDERER_RE.find(dumpsysSurfaceflinger)?.groupValues?.get(1) ?: ""
+  }
+
+  /**
+   * Evaluates whether the guest system and GPU/GLES/Vulkan stack are healthy enough to run
+   * graphics benchmarks.
+   *
+   * Returns `null` when healthy, or a semicolon-delimited reason string when `sys.boot_completed`
+   * is not `1`, `system_server` is not running, or `SurfaceFlinger` reports neither a `GLES:`
+   * renderer nor `Vulkan device initialized: 1` (SkiaVK RenderEngine). `ANGLE Display::initialize`
+   * error counts are included only when the `SurfaceFlinger` renderer is missing.
+   */
+  fun evaluateGuestGpuHealth(
+    bootCompleted: String,
+    systemServerPidOut: String,
+    surfaceFlingerGlesOut: String,
+    angleInitErrorCountOut: String = "",
+  ): String? {
+    val reasons = mutableListOf<String>()
+    if (bootCompleted.trim() != "1") {
+      reasons.add("sys.boot_completed is not 1")
+    }
+    if (parsePidofFirst(systemServerPidOut) == null) {
+      reasons.add("system_server not running")
+    }
+    val renderer = parseGlesRenderer(surfaceFlingerGlesOut).trim()
+    val hasSkiaVk = VULKAN_INITIALIZED_RE.containsMatchIn(surfaceFlingerGlesOut)
+    if ((renderer.isEmpty() || renderer.equals("unknown", ignoreCase = true)) && !hasSkiaVk) {
+      reasons.add("SurfaceFlinger reports no GLES renderer")
+      val angleErrors =
+        angleInitErrorCountOut.trim().lines().lastOrNull()?.trim()?.toIntOrNull() ?: 0
+      if (angleErrors > 0) {
+        reasons.add("ANGLE Display::initialize errors in logcat ($angleErrors)")
+      }
+    }
+    return if (reasons.isEmpty()) null else reasons.joinToString("; ")
   }
 
   /**
