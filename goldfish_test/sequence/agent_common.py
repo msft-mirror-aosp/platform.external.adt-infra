@@ -459,7 +459,7 @@ def goldfish(
     if port:
         args.extend(["-port", str(port)])
     if getattr(ns, "no_window", False) or not getattr(ns, "window", False):
-        args.append("-qt-hide-window")
+        args.append("-no-window")
     if not getattr(ns, "is_prebuilt_emulator", False):
         args.append("-not-in-bazel")
     args.extend(_split_args(getattr(ns, "emulator_args", "")))
