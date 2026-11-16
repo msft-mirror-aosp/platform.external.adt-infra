@@ -757,4 +757,62 @@ class PerfParsersTest {
     assertNull(PerfParsers.parseWebGlAquariumSample(""))
     assertNull(PerfParsers.parseWebGlAquariumSample("not json"))
   }
+
+  @Test
+  fun remoteDirsForTreeAndChunkShellMkdirCommands() {
+    val root = tempFolder.newFolder("gfx_bundle").toPath()
+    val localData = root.resolve("data")
+    Files.createDirectories(localData.resolve("gfx/scene5_normal/shaders"))
+    Files.createDirectories(localData.resolve("empty_dir"))
+    Files.writeString(localData.resolve("gfx/scene5_normal/scene_5.xml"), "<scene/>")
+
+    // External directory referenced via symlink inside data/linked_assets.
+    val externalTarget = root.resolve("external_textures")
+    Files.createDirectories(externalTarget.resolve("astc"))
+    Files.writeString(externalTarget.resolve("astc/tex0.bin"), "bin")
+    Files.createSymbolicLink(localData.resolve("linked_assets"), externalTarget)
+
+    val remoteRoot = "/storage/emulated/0/Android/data/pkg/files/data"
+    val dirs = PerfParsers.remoteDirsForTree(localData, "$remoteRoot/")
+    assertEquals(
+      listOf(
+        "$remoteRoot",
+        "$remoteRoot/empty_dir",
+        "$remoteRoot/gfx",
+        "$remoteRoot/linked_assets",
+        "$remoteRoot/gfx/scene5_normal",
+        "$remoteRoot/linked_assets/astc",
+        "$remoteRoot/gfx/scene5_normal/shaders",
+      ),
+      dirs,
+    )
+    assertEquals(dirs.size, dirs.distinct().size)
+
+    // Verify quoting of spaces and single quotes, deduplication, and maxLen chunking.
+    assertTrue(PerfParsers.chunkShellMkdirCommands(emptyList()).isEmpty())
+    val specialDirs =
+      listOf(
+        "/sdcard/dir with spaces",
+        "/sdcard/quote's_dir",
+        "/sdcard/dir with spaces",
+      )
+    val specialCmds = PerfParsers.chunkShellMkdirCommands(specialDirs)
+    assertEquals(
+      listOf("mkdir -p '/sdcard/dir with spaces' '/sdcard/quote'\\''s_dir'"),
+      specialCmds,
+    )
+
+    val manyDirs = (1..30).map { idx -> "/storage/emulated/0/Android/data/pkg/files/data/sub_$idx" }
+    val chunked = PerfParsers.chunkShellMkdirCommands(manyDirs, maxLen = 200)
+    assertTrue("Expected multiple chunks, got ${chunked.size}", chunked.size > 1)
+    for (cmd in chunked) {
+      assertTrue("Command exceeded maxLen=200 (${cmd.length}): $cmd", cmd.length <= 200)
+      assertTrue(cmd.startsWith("mkdir -p '"))
+    }
+    val seen =
+      chunked.flatMap { cmd ->
+        Regex("'([^']*)'").findAll(cmd).map { it.groupValues[1] }.toList()
+      }
+    assertEquals(manyDirs, seen)
+  }
 }

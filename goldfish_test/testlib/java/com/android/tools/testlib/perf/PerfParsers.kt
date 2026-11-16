@@ -24,8 +24,12 @@ import com.google.gson.JsonPrimitive
 import java.io.StringReader
 import java.io.StringWriter
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.TreeMap
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
@@ -1102,6 +1106,72 @@ object PerfParsers {
         .filter { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
         .toSortedSet()
     return if (normalized.isEmpty()) "unknown" else normalized.joinToString("; ").take(200)
+  }
+
+  /**
+   * Walks [localRoot] (following symlinks) and returns all remote directory paths to create under
+   * [remoteRoot] (inclusive of [remoteRoot] first, sorted parent-before-child and
+   * lexicographically, using `/` separators). Broken symlinks or symlink loops propagate
+   * `IOException`; callers in `PerfBenchmarkSupport` pass symlink-free or staged trees.
+   */
+  fun remoteDirsForTree(localRoot: Path, remoteRoot: String): List<String> {
+    val cleanRemoteRoot = remoteRoot.trimEnd('/').ifEmpty { "/" }
+    val relDirs = mutableSetOf<String>()
+    Files.walkFileTree(
+      localRoot,
+      setOf(FileVisitOption.FOLLOW_LINKS),
+      Int.MAX_VALUE,
+      object : SimpleFileVisitor<Path>() {
+        override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+          val rel = localRoot.relativize(dir)
+          val relPosix =
+            (0 until rel.nameCount)
+              .map { rel.getName(it).toString() }
+              .filter { it.isNotEmpty() }
+              .joinToString("/")
+          relDirs.add(relPosix)
+          return FileVisitResult.CONTINUE
+        }
+      },
+    )
+    return relDirs
+      .sortedWith(
+        compareBy<String> { if (it.isEmpty()) 0 else it.count { ch -> ch == '/' } + 1 }.thenBy { it }
+      )
+      .map { rel ->
+        if (rel.isEmpty()) {
+          cleanRemoteRoot
+        } else if (cleanRemoteRoot == "/") {
+          "/$rel"
+        } else {
+          "$cleanRemoteRoot/$rel"
+        }
+      }
+  }
+
+  /**
+   * Packs [dirs] into single-quoted `mkdir -p '...' '...'` shell commands where each command is at
+   * most [maxLen] characters long (unless a single path exceeds [maxLen]).
+   */
+  fun chunkShellMkdirCommands(dirs: List<String>, maxLen: Int = 8000): List<String> {
+    val unique = dirs.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    if (unique.isEmpty()) return emptyList()
+    val prefix = "mkdir -p"
+    val commands = mutableListOf<String>()
+    val current = StringBuilder(prefix)
+    for (dir in unique) {
+      val quoted = "'" + dir.replace("'", "'\\''") + "'"
+      if (current.length > prefix.length && current.length + 1 + quoted.length > maxLen) {
+        commands.add(current.toString())
+        current.setLength(0)
+        current.append(prefix)
+      }
+      current.append(' ').append(quoted)
+    }
+    if (current.length > prefix.length) {
+      commands.add(current.toString())
+    }
+    return commands
   }
 
   data class WebGlSample(val fps: Double?, val fish: Long?)
