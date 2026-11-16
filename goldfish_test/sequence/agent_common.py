@@ -4,7 +4,6 @@ import argparse
 import os
 import re
 
-from test_seq.proto import adb_pb2
 from test_seq.proto import android_home_pb2
 from test_seq.proto import avd_pb2
 from test_seq.proto import crashreport_pb2
@@ -15,35 +14,6 @@ from test_seq.proto import test_sequencer_pb2
 from test_seq.proto import tradefed_pb2
 
 _adb_counter = 0
-
-
-def adb(
-    ns: argparse.Namespace,
-    args: list[str],
-    timeout_seconds=60,
-    run_dir="",
-    goldfish_id="goldfish",
-) -> test_sequencer_pb2.AgentConfig:
-    global _adb_counter
-    _adb_counter += 1
-    return test_sequencer_pb2.AgentConfig(
-        id=f"adb-{_adb_counter}",
-        adb=adb_pb2.ADB(
-            args=args,
-            run_dir=run_dir,
-            timeout_seconds=timeout_seconds,
-        ),
-        imports=[
-            test_sequencer_pb2.Import(
-                id="android_home",
-                src="android_home",
-            ),
-            test_sequencer_pb2.Import(
-                id=goldfish_id,
-                src="serial_number",
-            ),
-        ],
-    )
 
 
 def android_home(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:

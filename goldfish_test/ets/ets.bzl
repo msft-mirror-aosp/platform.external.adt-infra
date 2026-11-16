@@ -68,6 +68,7 @@ def _ets_sequence(name, config, args = [], data = [], tags = []):
         deps = [
             "//sequence:agent_common",
             "//sequence:config",
+            "//sequence/agent:agents",
             "@test_seq//test_seq/proto:test_sequencer_pb2",
         ],
     )
