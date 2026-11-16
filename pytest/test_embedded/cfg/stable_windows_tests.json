@@ -160,6 +160,7 @@
   "presubmit_emulator_test_suite_glasses_api_36": {
     "avd_configs": [
       {
+        "device.name": "AIG",
         "api": "36",
         "launch_flags": [
           "-gpu",
@@ -178,6 +179,7 @@
   "presubmit_emulator_test_suite_glasses_software_api_36": {
     "avd_configs": [
       {
+        "device.name": "AIG",
         "api": "36",
         "launch_flags": [
           "-gpu",

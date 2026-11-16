@@ -12,4 +12,7 @@ include src/emu/templates/WearOS_Square.avd/config.ini
 include src/emu/templates/WearOS_Square.ini
 include src/emu/templates/XR1.avd/config.ini
 include src/emu/templates/XR1.ini
+include src/emu/templates/AIG.avd/config.ini
+include src/emu/templates/AIG.avd/environment.ini
+include src/emu/templates/AIG.ini
 include src/emu/templates/emulator_test_access.json
