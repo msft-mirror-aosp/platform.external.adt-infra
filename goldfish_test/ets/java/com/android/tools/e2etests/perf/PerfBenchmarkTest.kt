@@ -48,7 +48,7 @@ import org.junit.runner.RunWith
  * - GFXBench 5 Aztec Ruins Normal (Vulkan and OpenGL ES, onscreen and offscreen)
  * - WebGL Aquarium (Chrome, 1k fish via Chrome DevTools Protocol)
  *
- * Every test captures host RSS/FD footprint, guest MemAvailable/SurfaceFlinger FDs,
+ * Every test captures host RSS/FD footprint, guest MemAvailable,
  * `result_Info*` tags, and attaches `perf_metrics.json`. Pass
  * `--module-arg PerfBenchmarkTest:set-option:benchmark_timeout_scale:4.0` to scale benchmark
  * run and focus timeouts when running on software rendering (`-gpu lavapipe`).
@@ -714,23 +714,12 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
           throw AssertionError("unreachable")
         }
 
-      var samples: List<Double> = emptyList()
-      var gfxinfo = ""
-      cdp.use { session ->
-        try {
-          samples = sampleAquariumFps(session, expectedFish = 1000, label = "1k")
+      val samples =
+        cdp.use { session ->
+          val collected = sampleAquariumFps(session, expectedFish = 1000, label = "1k")
           PerfBenchmarkSupport.captureScreenshot(device, logsRule, "webgl_1k")
-        } finally {
-          // Capture dumpsys gfxinfo while Chrome is still alive and in the foreground.
-          gfxinfo =
-            PerfBenchmarkSupport.shellQuiet(device, "dumpsys gfxinfo $mChromePackage", timeoutSec = 60)
-          logsRule.addTestLog(
-            "webgl_aquarium_gfxinfo",
-            LogDataType.TEXT,
-            ByteArrayInputStreamSource(gfxinfo.toByteArray(StandardCharsets.UTF_8)),
-          )
+          collected
         }
-      }
       val logcat = PerfBenchmarkSupport.logcatDumpQuiet(device)
       logsRule.addTestLog(
         "webgl_aquarium_logcat",
@@ -742,20 +731,6 @@ class PerfBenchmarkTest : BaseHostJUnit4Test() {
       Assert.assertNotNull("WebGL aquarium produced no fps samples over DevTools", med)
       metricsOut[PerfParsers.metricName("WebGlAquarium", "Fps")] =
         Math.round(med!! * 100.0) / 100.0
-      metricsOut[PerfParsers.metricName("WebGlAquarium", "FpsMin")] =
-        Math.round(samples.min() * 100.0) / 100.0
-      metricsOut[PerfParsers.metricName("WebGlAquarium", "Samples")] = samples.size
-
-      val hwui = PerfParsers.parseGfxinfo(gfxinfo)
-      hwui.totalFrames?.let {
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "HwuiFrames")] = it
-      }
-      hwui.p90Ms?.let {
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "HwuiFrameTimeP90Ms")] = it
-      }
-      hwui.jankPct?.let {
-        metricsOut[PerfParsers.metricName("WebGlAquarium", "HwuiJankPct")] = it
-      }
 
       metricsOut
     }

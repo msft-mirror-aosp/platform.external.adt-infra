@@ -15,8 +15,10 @@
  */
 package com.android.tools.testlib.perf
 
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.round
@@ -25,6 +27,8 @@ import oshi.software.os.OSProcess
 import oshi.software.os.OperatingSystem
 
 object HostFootprint {
+
+  private val LSOF_FD_LINE_RE = Regex("^f\\d+$")
 
   data class HostSample(
     val rssMb: Double? = null,
@@ -44,8 +48,99 @@ object HostFootprint {
     val guestPostClose: GuestSample? = null,
   )
 
+  fun isMacOs(osName: String = System.getProperty("os.name") ?: ""): Boolean {
+    return osName.contains("mac", ignoreCase = true) ||
+      osName.contains("darwin", ignoreCase = true)
+  }
+
   /**
-   * Samples host RSS (MB) and open file descriptor / handle count for [pid] via OSHI.
+   * Parses `lsof -Ff` (or `-Ffn`) stdout and counts numeric file-descriptor lines matching
+   * `^f\d+$` (excluding `fcwd`, `ftxt`, `fmem`, `frtd`, etc.). Returns `null` when `0` or empty.
+   */
+  fun parseLsofFdCount(output: String): Int? {
+    if (output.isEmpty()) return null
+    val count =
+      output.lineSequence().count { line ->
+        LSOF_FD_LINE_RE.matches(line.trimEnd('\r'))
+      }
+    return count.takeIf { it > 0 }
+  }
+
+  private fun sampleMacOsFdCount(pid: Int): Int? {
+    if (pid <= 0) return null
+    return runCatching {
+        val proc =
+          ProcessBuilder("/usr/sbin/lsof", "-Pan", "-w", "-p", pid.toString(), "-Ff")
+            .redirectErrorStream(false)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        fun joinReader(reader: Thread, timeoutMs: Long): Boolean {
+          return try {
+            reader.join(timeoutMs)
+            true
+          } catch (ie: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+          }
+        }
+        try {
+          runCatching { proc.outputStream.close() }
+          val stdoutRef = AtomicReference("")
+          val reader =
+            Thread(
+                {
+                  val text =
+                    runCatching {
+                        proc.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                      }
+                      .getOrDefault("")
+                  stdoutRef.set(text)
+                },
+                "lsof-fd-reader",
+              )
+              .apply {
+                isDaemon = true
+                start()
+              }
+          val finished =
+            try {
+              proc.waitFor(5, TimeUnit.SECONDS)
+            } catch (ie: InterruptedException) {
+              proc.destroyForcibly()
+              runCatching { proc.inputStream.close() }
+              Thread.currentThread().interrupt()
+              return null
+            }
+          if (!finished) {
+            proc.destroyForcibly()
+            runCatching { proc.inputStream.close() }
+            joinReader(reader, 500)
+            return null
+          }
+          if (!joinReader(reader, 1_000)) {
+            return null
+          }
+          if (reader.isAlive) {
+            runCatching { proc.inputStream.close() }
+            joinReader(reader, 200)
+            return null
+          }
+          parseLsofFdCount(stdoutRef.get())
+        } finally {
+          runCatching { proc.outputStream.close() }
+          runCatching { proc.inputStream.close() }
+          if (proc.isAlive) {
+            proc.destroyForcibly()
+          }
+        }
+      }
+      .getOrNull()
+  }
+
+  /**
+   * Samples host RSS (MB) and open file descriptor / handle count for [pid] via OSHI (using
+   * `/usr/sbin/lsof -Pan -w -p <pid> -Ff` for `fdCount` on macOS where OSHI's `proc.openFiles`
+   * returns a broken constant).
    *
    * Returns `null` when [pid] is invalid, exited, or yields neither RSS nor open file count.
    */
@@ -57,7 +152,12 @@ object HostFootprint {
     val proc = os.getProcess(pid) ?: return null
     if (proc.state == OSProcess.State.INVALID) return null
     val rssMb = proc.residentSetSize.takeIf { it > 0L }?.let { it.toDouble() / (1024.0 * 1024.0) }
-    val fdCount = proc.openFiles.takeIf { it >= 0L }?.toInt()
+    val fdCount =
+      if (isMacOs()) {
+        sampleMacOsFdCount(pid)
+      } else {
+        proc.openFiles.takeIf { it > 0L }?.toInt()
+      }
     if (rssMb == null && fdCount == null) return null
     return HostSample(rssMb = rssMb, fdCount = fdCount)
   }
@@ -76,16 +176,15 @@ object HostFootprint {
 
   private fun round2(v: Double): Double = round(v * 100.0) / 100.0
 
-  /** Computes `result_<TestPrefix>Host...` / `...Guest...` metrics from footprint samples. */
+  /**
+   * Computes the 5 peak + post-close leak metrics (`HostRssPeakMb`, `HostRssPostCloseMb`,
+   * `HostFdPeak`, `HostFdPostClose`, `GuestMemAvailablePostCloseMb`) from footprint samples.
+   */
   fun computeFootprintMetrics(
     testPrefix: String,
-    baseline: HostSample?,
     peak: HostSample?,
     postClose: HostSample?,
-    guestBaselineMb: Double? = null,
     guestPostCloseMb: Double? = null,
-    guestSurfaceFlingerFdBaseline: Int? = null,
-    guestSurfaceFlingerFdPostClose: Int? = null,
   ): Map<String, Number> {
     val base = PerfParsers.METRIC_PREFIX + PerfParsers.camelCase(testPrefix)
     val out = linkedMapOf<String, Number>()
@@ -102,24 +201,11 @@ object HostFootprint {
       }
     }
 
-    putDouble("HostRssBaselineMb", baseline?.rssMb)
     putDouble("HostRssPeakMb", peak?.rssMb)
     putDouble("HostRssPostCloseMb", postClose?.rssMb)
-    if (baseline?.rssMb != null && postClose?.rssMb != null) {
-      putDouble("HostRssDeltaMb", postClose.rssMb - baseline.rssMb)
-    }
-
-    putInt("HostFdBaseline", baseline?.fdCount)
     putInt("HostFdPeak", peak?.fdCount)
     putInt("HostFdPostClose", postClose?.fdCount)
-    if (baseline?.fdCount != null && postClose?.fdCount != null) {
-      putInt("HostFdDelta", postClose.fdCount - baseline.fdCount)
-    }
-
-    putDouble("GuestMemAvailableBaselineMb", guestBaselineMb)
     putDouble("GuestMemAvailablePostCloseMb", guestPostCloseMb)
-    putInt("GuestSurfaceFlingerFdBaseline", guestSurfaceFlingerFdBaseline)
-    putInt("GuestSurfaceFlingerFdPostClose", guestSurfaceFlingerFdPostClose)
     return out
   }
 
@@ -127,13 +213,9 @@ object HostFootprint {
   fun computeFootprintMetrics(testPrefix: String, result: FootprintResult): Map<String, Number> {
     return computeFootprintMetrics(
       testPrefix = testPrefix,
-      baseline = result.baseline,
       peak = result.peak,
       postClose = result.postClose,
-      guestBaselineMb = result.guestBaseline?.memAvailableMb,
       guestPostCloseMb = result.guestPostClose?.memAvailableMb,
-      guestSurfaceFlingerFdBaseline = result.guestBaseline?.surfaceflingerFds,
-      guestSurfaceFlingerFdPostClose = result.guestPostClose?.surfaceflingerFds,
     )
   }
 }
@@ -270,6 +352,7 @@ class HostFootprintSampler(
     if (settleMs > 0) Thread.sleep(settleMs)
     val host = safeHostSample()
     val guest = safeGuestSample()
+    record(host)
     synchronized(lock) {
       postCloseSample = host
       guestPostClose = guest

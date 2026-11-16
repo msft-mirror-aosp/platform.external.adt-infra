@@ -103,15 +103,16 @@ object PerfParsers {
     )
   private val OCTAL_MODE_RE = Regex("[0-7]{3,4}")
 
-  private val EMU_VERSION_RE =
-    Regex("Android emulator version\\s+([\\w.\\-]+(?:\\s*\\([^)]*\\))?)")
-  private val PKG_REVISION_RE = Regex("^Pkg\\.Revision\\s*=\\s*(.+)$", RegexOption.MULTILINE)
-  private val BUILD_ID_RE = Regex("\\(build_id\\s+([\\w.\\-]+)\\)")
-  private val BUILD_ID_SUFFIX_RE = Regex("\\s*\\(build_id[^)]*\\)")
+  private val EMU_LEGACY_VERSION_RE = Regex("^(\\d+\\.\\d+\\.\\d+)\\.0$")
   private val GETPROP_RE = Regex("^\\[([^\\]]+)\\]:\\s*\\[(.*?)\\]\\s*$", RegexOption.MULTILINE)
-  private val GLES_RENDERER_RE = Regex("^\\s*GLES:\\s*(.+?)\\s*$", RegexOption.MULTILINE)
+  private val GLES_RENDERER_RE =
+    Regex("^[ \\t]*GLES:[ \\t]*(\\S[^\\r\\n]*?)[ \\t]*\\r?$", RegexOption.MULTILINE)
   private val VULKAN_INITIALIZED_RE =
-    Regex("^\\s*Vulkan device initialized:\\s*(1|true)\\b", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    Regex(
+      "^[ \\t]*Vulkan device initialized:[ \\t]*(1|true)\\b",
+      setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
+    )
+  private val VIRTIO_SCSI_RE = Regex("virtio\\s+scsi", RegexOption.IGNORE_CASE)
   private val VENDOR_NOISE_RE =
     Regex(
       "\\b(corporation|corp\\.?|inc\\.?|incorporated|co\\.?|ltd\\.?|limited|technology|technologies|computer)\\b|\\([^)]*\\)|\\[[^\\]]*\\]",
@@ -374,12 +375,8 @@ object PerfParsers {
     }
     val base = metricName(prefix, testId)
     val metrics = linkedMapOf<String, Number>()
-    result.score?.let { metrics[base + "Score"] = it }
     result.fps?.let { metrics[base + "Fps"] = it }
-    result.frameCount?.let { metrics[base + "Frames"] = it }
     result.loadTimeMs?.let { metrics[base + "LoadTimeMs"] = it }
-    result.measuredTimeMs?.let { metrics[base + "MeasuredTimeMs"] = it }
-    result.elapsedTimeMs?.let { metrics[base + "ElapsedTimeMs"] = it }
     return metrics
   }
 
@@ -977,22 +974,23 @@ object PerfParsers {
     }
   }
 
-  fun parseEmulatorVersion(text: String): String {
-    EMU_VERSION_RE.find(text)?.let { return it.groupValues[1].trim() }
-    PKG_REVISION_RE.find(text)?.let { return it.groupValues[1].trim() }
-    return ""
-  }
-
-  fun parseEmulatorBuildId(text: String): String {
-    return BUILD_ID_RE.find(text)?.groupValues?.get(1) ?: ""
-  }
-
   data class EmulatorVersionInfo(val version: String, val buildId: String)
 
-  fun emulatorVersionInfo(text: String): EmulatorVersionInfo {
-    val full = parseEmulatorVersion(text)
-    val buildId = parseEmulatorBuildId(full).ifEmpty { parseEmulatorBuildId(text) }
-    val version = BUILD_ID_SUFFIX_RE.replace(full, "").trim()
+  /**
+   * Reads the emulator version and build id from a running emulator's discovery ini
+   * (`emulator.version` / `emulator.build`). Values are returned as the emulator wrote them,
+   * except that the legacy emulator's trailing `.0` fourth version component is stripped so that
+   * `37.4.1.0` and the new launcher's `37.4.1` share a series key. Missing or blank keys yield
+   * empty strings.
+   *
+   * The build id is not necessarily numeric: local builds report `standalone-0` (legacy emulator,
+   * the default `--sdk_build_number`) or `redacted` (new launcher, Bazel's unstamped
+   * `BUILD_EMBED_LABEL`), and both are passed through unchanged.
+   */
+  fun emulatorVersionInfoFromDiscovery(discoveryIni: Map<String, String>): EmulatorVersionInfo {
+    val rawVersion = discoveryIni["emulator.version"]?.trim().orEmpty()
+    val version = EMU_LEGACY_VERSION_RE.matchEntire(rawVersion)?.groupValues?.get(1) ?: rawVersion
+    val buildId = discoveryIni["emulator.build"]?.trim().orEmpty()
     return EmulatorVersionInfo(version = version, buildId = buildId)
   }
 
@@ -1021,6 +1019,22 @@ object PerfParsers {
   }
 
   /**
+   * Parses the active guest renderer from `dumpsys SurfaceFlinger` output: returns the `GLES:`
+   * renderer string when non-empty and not `"unknown"`, `"SkiaVK"` when `Vulkan device initialized`
+   * is `1`/`true`, or `"unknown"` otherwise.
+   */
+  fun parseGuestRenderer(surfaceFlingerOut: String): String {
+    val gles = parseGlesRenderer(surfaceFlingerOut).trim()
+    if (gles.isNotEmpty() && !gles.equals("unknown", ignoreCase = true)) {
+      return gles
+    }
+    if (VULKAN_INITIALIZED_RE.containsMatchIn(surfaceFlingerOut)) {
+      return "SkiaVK"
+    }
+    return "unknown"
+  }
+
+  /**
    * Evaluates whether the guest system and GPU/GLES/Vulkan stack are healthy enough to run
    * graphics benchmarks.
    *
@@ -1042,9 +1056,7 @@ object PerfParsers {
     if (parsePidofFirst(systemServerPidOut) == null) {
       reasons.add("system_server not running")
     }
-    val renderer = parseGlesRenderer(surfaceFlingerGlesOut).trim()
-    val hasSkiaVk = VULKAN_INITIALIZED_RE.containsMatchIn(surfaceFlingerGlesOut)
-    if ((renderer.isEmpty() || renderer.equals("unknown", ignoreCase = true)) && !hasSkiaVk) {
+    if (parseGuestRenderer(surfaceFlingerGlesOut) == "unknown") {
       reasons.add("SurfaceFlinger reports no GLES renderer")
       val angleErrors =
         angleInitErrorCountOut.trim().lines().lastOrNull()?.trim()?.toIntOrNull() ?: 0
@@ -1057,11 +1069,19 @@ object PerfParsers {
 
   /**
    * Formats a single GPU card's [vendor] and [name] into `"<vendor> <name>"` only when [name] does
-   * not already include the vendor token (avoiding `"NVIDIA NVIDIA ..."`).
+   * not already include the vendor token (avoiding `"NVIDIA NVIDIA ..."`). Filters out virtual
+   * storage controller stubs matching `virtio\s+scsi` (e.g. `"Red Hat Virtio SCSI"`).
    */
   fun formatGpuCard(vendor: String?, name: String?): String {
     val cleanName = (name ?: "").trim().replace(Regex("\\s+"), " ")
-    if (cleanName.isEmpty() || cleanName.equals("unknown", ignoreCase = true)) return ""
+    if (
+      cleanName.isEmpty() ||
+        cleanName.equals("unknown", ignoreCase = true) ||
+        VIRTIO_SCSI_RE.containsMatchIn(cleanName) ||
+        VIRTIO_SCSI_RE.containsMatchIn(vendor ?: "")
+    ) {
+      return ""
+    }
     val cleanVendor =
       (vendor ?: "")
         .replace(AMD_VENDOR_RE, "AMD")

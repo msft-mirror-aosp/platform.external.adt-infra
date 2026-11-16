@@ -383,14 +383,7 @@ internal object PerfBenchmarkSupport {
   fun sampleGuestState(device: ITestDevice): HostFootprint.GuestSample {
     val meminfo = shellQuiet(device, "cat /proc/meminfo", timeoutSec = 10)
     val memMb = PerfParsers.parseMeminfoAvailableMb(meminfo)
-    val sfFdOut =
-      shellQuiet(
-        device,
-        "pid=\$(pidof surfaceflinger) && [ -n \"\$pid\" ] && ls /proc/\$pid/fd | wc -l || echo 0",
-        timeoutSec = 10,
-      )
-    val sfFds = PerfParsers.parseFdCount(sfFdOut)
-    return HostFootprint.GuestSample(memAvailableMb = memMb, surfaceflingerFds = sfFds)
+    return HostFootprint.GuestSample(memAvailableMb = memMb, surfaceflingerFds = null)
   }
 
   fun captureScreenshot(device: ITestDevice, logs: TestLogData, tag: String) {
@@ -418,12 +411,11 @@ internal object PerfBenchmarkSupport {
   /**
    * Collects `result_Info*` tags for Tradefed metrics and `perf_metrics.json`. Note that
    * `result_InfoGuestRenderer` may embed driver versions, so `result_InfoHostGpu` is the stable
-   * key for splitting series by GPU.
+   * key for splitting series by GPU. `result_InfoHostEmulatorVersion` and
+   * `result_InfoHostEmulatorBuildId` come from the discovery ini of the emulator matching the
+   * device serial and are omitted when it (or the key) is missing.
    */
-  fun collectInfoTags(
-    device: ITestDevice,
-    matrixRow: String,
-  ): Map<String, String> {
+  fun collectInfoTags(device: ITestDevice, matrixRow: String): Map<String, String> {
     val tags = linkedMapOf<String, String>()
     val osVersion = (System.getProperty("os.version") ?: "unknown").trim().ifEmpty { "unknown" }
     val guestBuild =
@@ -433,19 +425,45 @@ internal object PerfBenchmarkSupport {
             ?: "unknown"
         }
         .getOrDefault("unknown")
+    val guestFingerprint =
+      runCatching { device.getProperty("ro.build.fingerprint")?.trim().orEmpty() }
+        .getOrDefault("")
     val guestApi = runCatching { device.apiLevel.toString() }.getOrDefault("unknown")
     val guestRenderer =
       runCatching {
-          val sf = shellQuiet(device, "dumpsys SurfaceFlinger | grep GLES:", timeoutSec = 15)
-          PerfParsers.parseGlesRenderer(sf).trim().take(200).ifEmpty { "unknown" }
+          val sf =
+            shellQuiet(
+              device,
+              "dumpsys SurfaceFlinger | grep -E 'GLES:|Vulkan device initialized:'",
+              timeoutSec = 15,
+            )
+          PerfParsers.parseGuestRenderer(sf).take(200).ifEmpty { "unknown" }
         }
         .getOrDefault("unknown")
+    val emuInfo =
+      runCatching {
+          findEmulator(device.serialNumber)?.let {
+            PerfParsers.emulatorVersionInfoFromDiscovery(it.discoveryIni)
+          }
+        }
+        .getOrNull()
 
     tags["result_InfoHostOs"] = hostOsLabel()
     tags["result_InfoHostBuild"] = osVersion
     tags["result_InfoHostName"] = hostName()
     tags["result_InfoHostGpu"] = HostFootprint.sampleHostGpu().take(200).ifEmpty { "unknown" }
+    if (emuInfo != null) {
+      if (emuInfo.version.isNotEmpty()) {
+        tags["result_InfoHostEmulatorVersion"] = emuInfo.version
+      }
+      if (emuInfo.buildId.isNotEmpty()) {
+        tags["result_InfoHostEmulatorBuildId"] = emuInfo.buildId
+      }
+    }
     tags["result_InfoGuestBuild"] = guestBuild
+    if (guestFingerprint.isNotEmpty()) {
+      tags["result_InfoGuestFingerprint"] = guestFingerprint
+    }
     tags["result_InfoGuestApi"] = guestApi
     tags["result_InfoGuestRenderer"] = guestRenderer
     tags["result_InfoMatrixRow"] = matrixRow.trim().ifEmpty { "local" }
@@ -471,16 +489,11 @@ internal object PerfBenchmarkSupport {
     }
   }
 
-  data class BenchmarkRunResult(
-    val metrics: Map<String, Any>,
-    val wallTimeS: Double,
-  )
-
   /**
    * Executes [block] wrapped with quiescent baseline, 2s background peak footprint sampling,
-   * guest `/proc/meminfo` & SurfaceFlinger FDs, `result_Info*` emission, and `perf_metrics.json`
-   * attachment. Emits collected metrics and logs in `finally` before returning or rethrowing so
-   * Tradefed receives metrics even on assertion failure.
+   * guest `/proc/meminfo`, `result_Info*` emission, and `perf_metrics.json` attachment. Emits
+   * collected metrics and logs in `finally` before returning or rethrowing so Tradefed receives
+   * metrics even on assertion failure.
    */
   fun runWithTelemetry(
     device: ITestDevice,
@@ -494,6 +507,7 @@ internal object PerfBenchmarkSupport {
     block: () -> Map<String, Number>,
   ) {
     val qemuPid = findEmulator(device.serialNumber)!!.pid.toInt()
+    val allTags = collectInfoTags(device, perfLabel)
     val sampler =
       HostFootprintSampler(
         pid = qemuPid,
@@ -510,8 +524,6 @@ internal object PerfBenchmarkSupport {
       val benchMetrics = block()
       wallS = (System.currentTimeMillis() - startedMs) / 1000.0
       numericMetrics.putAll(benchMetrics)
-      numericMetrics[PerfParsers.metricName(prefix, "WallTimeS")] =
-        Math.round(wallS * 10.0) / 10.0
     } finally {
       sampler.stopPeakSampling()
       runCatching { cleanup() }.onFailure { err ->
@@ -524,7 +536,6 @@ internal object PerfBenchmarkSupport {
         CLog.w("Post-close footprint failed for %s: %s", prefix, err.message)
       }
 
-      val allTags = collectInfoTags(device, perfLabel)
       val docMetrics = linkedMapOf<String, Any?>()
       docMetrics.putAll(numericMetrics)
       val infoOnly = linkedMapOf<String, String>()
