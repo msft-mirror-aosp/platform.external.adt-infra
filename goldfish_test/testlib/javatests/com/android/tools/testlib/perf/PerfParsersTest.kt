@@ -185,18 +185,12 @@ class PerfParsersTest {
     val metrics = PerfParsers.gfxbenchMetrics(results, "vulkan_5_high")
     assertEquals(
       setOf(
-        "result_GfxbenchVulkan5HighScore",
         "result_GfxbenchVulkan5HighFps",
-        "result_GfxbenchVulkan5HighFrames",
         "result_GfxbenchVulkan5HighLoadTimeMs",
-        "result_GfxbenchVulkan5HighMeasuredTimeMs",
-        "result_GfxbenchVulkan5HighElapsedTimeMs",
       ),
       metrics.keys,
     )
-    assertEquals(285.76, metrics.getValue("result_GfxbenchVulkan5HighScore").toDouble(), 0.01)
     assertEquals(4.44, metrics.getValue("result_GfxbenchVulkan5HighFps").toDouble(), 0.01)
-    assertEquals(287L, metrics.getValue("result_GfxbenchVulkan5HighFrames"))
     assertEquals(73810L, metrics.getValue("result_GfxbenchVulkan5HighLoadTimeMs"))
 
     val glDoc =
@@ -222,21 +216,13 @@ class PerfParsersTest {
       PerfParsers.gfxbenchMetrics(PerfParsers.parseGfxbenchResults(glDoc), "gl_5_normal_off")
     assertEquals(
       setOf(
-        "result_GfxbenchGl5NormalOffScore",
         "result_GfxbenchGl5NormalOffFps",
-        "result_GfxbenchGl5NormalOffFrames",
         "result_GfxbenchGl5NormalOffLoadTimeMs",
-        "result_GfxbenchGl5NormalOffMeasuredTimeMs",
-        "result_GfxbenchGl5NormalOffElapsedTimeMs",
       ),
       glMetrics.keys,
     )
-    assertEquals(512.5, glMetrics.getValue("result_GfxbenchGl5NormalOffScore").toDouble(), 1e-6)
     assertEquals(8.0, glMetrics.getValue("result_GfxbenchGl5NormalOffFps").toDouble(), 1e-6)
-    assertEquals(512L, glMetrics.getValue("result_GfxbenchGl5NormalOffFrames"))
     assertEquals(12000L, glMetrics.getValue("result_GfxbenchGl5NormalOffLoadTimeMs"))
-    assertEquals(60000L, glMetrics.getValue("result_GfxbenchGl5NormalOffMeasuredTimeMs"))
-    assertEquals(60000L, glMetrics.getValue("result_GfxbenchGl5NormalOffElapsedTimeMs"))
   }
 
   @Test
@@ -572,11 +558,64 @@ class PerfParsersTest {
     assertEquals(2.0, PerfParsers.median(listOf(3.0, 1.0, 2.0))!!, 1e-6)
     assertEquals(2.5, PerfParsers.median(listOf(4.0, 1.0, 3.0, 2.0))!!, 1e-6)
 
-    val emuOut = "INFO    | Android emulator version 37.1.8.0 (build_id 14212345) (CL:N/A)\n"
-    val info = PerfParsers.emulatorVersionInfo(emuOut)
-    assertEquals("37.1.8.0", info.version)
-    assertEquals("14212345", info.buildId)
-    assertEquals("36.1.9", PerfParsers.emulatorVersionInfo("Pkg.Revision=36.1.9\n").version)
+    val released =
+      PerfParsers.emulatorVersionInfoFromDiscovery(
+        mapOf(
+          "port.serial" to "5554",
+          "emulator.build" to "16789444",
+          "emulator.version" to "37.1.7",
+        )
+      )
+    assertEquals("37.1.7", released.version)
+    assertEquals("16789444", released.buildId)
+
+    // Legacy emulator appends a ".0" fourth component; the new launcher does not.
+    val legacy =
+      PerfParsers.emulatorVersionInfoFromDiscovery(
+        mapOf("emulator.build" to "14212345", "emulator.version" to "37.4.1.0")
+      )
+    assertEquals("37.4.1", legacy.version)
+    assertEquals("14212345", legacy.buildId)
+    for (raw in listOf("37.1.0", "37.4.1", "37.0.0", "37.4.1.1", "37.4.1.0.0", "37.1.0-rc1")) {
+      val untouched = PerfParsers.emulatorVersionInfoFromDiscovery(mapOf("emulator.version" to raw))
+      assertEquals(raw, untouched.version)
+    }
+
+    // Values observed from local (unstamped) builds; the build id is passed through as written.
+    val legacyDev =
+      PerfParsers.emulatorVersionInfoFromDiscovery(
+        mapOf("emulator.build" to "standalone-0", "emulator.version" to "37.3.1.0")
+      )
+    assertEquals("37.3.1", legacyDev.version)
+    assertEquals("standalone-0", legacyDev.buildId)
+    val launcherDev =
+      PerfParsers.emulatorVersionInfoFromDiscovery(
+        mapOf("emulator.build" to "redacted", "emulator.version" to "37.1.8")
+      )
+    assertEquals("37.1.8", launcherDev.version)
+    assertEquals("redacted", launcherDev.buildId)
+
+    // Non-numeric values are not altered.
+    val nonNumeric =
+      PerfParsers.emulatorVersionInfoFromDiscovery(
+        mapOf("emulator.build" to "developer", "emulator.version" to "standalone")
+      )
+    assertEquals("standalone", nonNumeric.version)
+    assertEquals("developer", nonNumeric.buildId)
+
+    val missing = PerfParsers.emulatorVersionInfoFromDiscovery(emptyMap())
+    assertEquals("", missing.version)
+    assertEquals("", missing.buildId)
+    val blank =
+      PerfParsers.emulatorVersionInfoFromDiscovery(
+        mapOf("emulator.build" to "", "emulator.version" to "  ")
+      )
+    assertEquals("", blank.version)
+    assertEquals("", blank.buildId)
+    assertEquals(
+      "16789444",
+      PerfParsers.emulatorVersionInfoFromDiscovery(mapOf("emulator.build" to "16789444")).buildId,
+    )
 
     val getprop =
       """
@@ -595,6 +634,39 @@ class PerfParsersTest {
 
     val sf = "GLES: Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1\n"
     assertTrue(PerfParsers.parseGlesRenderer(sf).startsWith("Google (Virtio-GPU GFXStream)"))
+    assertEquals(
+      "Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1",
+      PerfParsers.parseGuestRenderer(sf),
+    )
+    assertEquals(
+      "Google (Virtio-GPU GFXStream), Android Emulator Translator, OpenGL ES 3.1",
+      PerfParsers.parseGuestRenderer("$sf  Vulkan device initialized: 1\n"),
+    )
+    assertEquals(
+      "SkiaVK",
+      PerfParsers.parseGuestRenderer("RenderEngine:\n  Vulkan device initialized: 1\n"),
+    )
+    assertEquals(
+      "SkiaVK",
+      PerfParsers.parseGuestRenderer("GLES: unknown\n  Vulkan device initialized: true\n"),
+    )
+    assertEquals(
+      "unknown",
+      PerfParsers.parseGuestRenderer("RenderEngine:\n  Vulkan device initialized: 0\n"),
+    )
+    assertEquals(
+      "unknown",
+      PerfParsers.parseGuestRenderer("GLES:\n  Vulkan device initialized: 0\n"),
+    )
+    assertEquals(
+      "SkiaVK",
+      PerfParsers.parseGuestRenderer("GLES:\n  Vulkan device initialized: 1\n"),
+    )
+    assertEquals(
+      "unknown",
+      PerfParsers.parseGuestRenderer("RenderEngine:\n  Vulkan device initialized:\n1\n"),
+    )
+    assertEquals("unknown", PerfParsers.parseGuestRenderer(""))
   }
 
   @Test
@@ -643,6 +715,16 @@ class PerfParsersTest {
       PerfParsers.formatGpuCard("unknown", "llvmpipe"),
     )
     assertEquals("", PerfParsers.formatGpuCard("NVIDIA", "unknown"))
+    assertEquals("", PerfParsers.formatGpuCard("Red Hat, Inc.", "Virtio SCSI"))
+    assertEquals("", PerfParsers.formatGpuCard("unknown", "Red Hat Virtio SCSI"))
+    assertEquals("", PerfParsers.formatGpuCard("0x1af4", "virtio  scsi controller"))
+    assertEquals(
+      "unknown",
+      PerfParsers.normalizeGpuNames(
+        listOf(PerfParsers.formatGpuCard("Red Hat, Inc.", "Red Hat Virtio SCSI"))
+      ),
+    )
+    assertEquals("Red Hat Virtio GPU", PerfParsers.formatGpuCard("Red Hat, Inc.", "Virtio GPU"))
     assertEquals(200, PerfParsers.normalizeGpuNames(listOf("GPU-" + "X".repeat(250))).length)
   }
 
@@ -674,6 +756,14 @@ class PerfParsersTest {
         bootCompleted = "1\n",
         systemServerPidOut = "567\n",
         surfaceFlingerGlesOut = "RenderEngine:\n  Vulkan device initialized: 0\n",
+      ),
+    )
+    assertEquals(
+      "SurfaceFlinger reports no GLES renderer",
+      PerfParsers.evaluateGuestGpuHealth(
+        bootCompleted = "1\n",
+        systemServerPidOut = "567\n",
+        surfaceFlingerGlesOut = "GLES:\n  Vulkan device initialized: 0\n",
       ),
     )
     assertEquals(
