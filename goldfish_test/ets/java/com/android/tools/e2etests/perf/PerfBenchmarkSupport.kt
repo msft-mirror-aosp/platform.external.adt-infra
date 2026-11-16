@@ -225,11 +225,16 @@ internal object PerfBenchmarkSupport {
     shellChecked(device, "rm -rf '$remoteTarget' && mkdir -p '$destParent'", timeoutSec = 60)
     val hasSymlinks =
       Files.walk(source).use { stream -> stream.anyMatch { Files.isSymbolicLink(it) } }
+    // Note: adb's do_sync_push copies a source directory as a child of an existing destination
+    // directory (`<dst>/<src.fileName>`). Because precreateRemoteDirs creates `remoteTarget`
+    // (`$destParent/${source.fileName}`) ahead of time, we pass `destParent` to device.pushFile
+    // so adb writes directly into `remoteTarget` rather than nesting `remoteTarget/${source.fileName}`.
     if (!hasSymlinks) {
-      CLog.i("Pushing directory %s -> %s", source, remoteTarget)
+      precreateRemoteDirs(device, source, remoteTarget)
+      CLog.i("Pushing directory %s -> %s (via parent %s)", source, remoteTarget, destParent)
       Assert.assertTrue(
-        "Failed to push $source -> $remoteTarget",
-        device.pushFile(source.toFile(), remoteTarget),
+        "Failed to push $source -> $remoteTarget (destParent=$destParent)",
+        device.pushFile(source.toFile(), destParent),
       )
       return
     }
@@ -239,12 +244,28 @@ internal object PerfBenchmarkSupport {
       val staged = tmpStage.resolve(source.fileName)
       CLog.i("Copying %s -> %s (resolving symlinks) before pushing", source, staged)
       copyTreeDereferenced(source, staged)
+      precreateRemoteDirs(device, staged, remoteTarget)
+      CLog.i("Pushing staged directory %s -> %s (via parent %s)", staged, remoteTarget, destParent)
       Assert.assertTrue(
-        "Failed to push $staged -> $remoteTarget",
-        device.pushFile(staged.toFile(), remoteTarget),
+        "Failed to push $staged -> $remoteTarget (destParent=$destParent)",
+        device.pushFile(staged.toFile(), destParent),
       )
     } finally {
       tmpStage.toFile().deleteRecursively()
+    }
+  }
+
+  private fun precreateRemoteDirs(device: ITestDevice, localRoot: Path, remoteTarget: String) {
+    val dirs = PerfParsers.remoteDirsForTree(localRoot, remoteTarget)
+    val cmds = PerfParsers.chunkShellMkdirCommands(dirs)
+    CLog.i(
+      "Pre-creating %d remote directories under %s (%d mkdir batch(es))",
+      dirs.size,
+      remoteTarget,
+      cmds.size,
+    )
+    for (cmd in cmds) {
+      shellChecked(device, cmd, timeoutSec = 60)
     }
   }
 
