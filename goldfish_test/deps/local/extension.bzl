@@ -1,5 +1,6 @@
 """Module extension providing test and SUT artifacts via @hub."""
 
+load("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
 load("@goldfish_build//rules:local_archive.bzl", "local_archive")
 load("@goldfish_build//rules:overlay_repository.bzl", "overlay_repository")
 
@@ -95,6 +96,11 @@ def _artifacts_impl(module_ctx):
         overlay_paths = {
             "tools/emulator": "tools/emulator",
         },
+    )
+    new_local_repository(
+        name = "build_conf",
+        path = "tools/emulator/build/bazel",
+        build_file_content = "",
     )
     return module_ctx.extension_metadata(reproducible = True)
 
