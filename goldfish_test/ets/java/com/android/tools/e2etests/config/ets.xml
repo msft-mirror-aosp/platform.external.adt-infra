@@ -1,6 +1,8 @@
 <!-- Emulator test suite configuration. -->
 <configuration description="A basic Tradefed test configuration">
 
+  <target_preparer class="com.android.tools.testlib.tradefed.DeviceBuildInfoCollector" />
+
   <test class="com.android.tools.testlib.tradefed.EmulatorTestSuite">
     <option name="tests-dir" value="testcases" />
     <option name="skip-loading-config-jar" value="true" />
