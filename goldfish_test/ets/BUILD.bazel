@@ -121,12 +121,19 @@ ets_plan(
     plan = "ets",
 )
 
+ets_plan(
+    name = "ets_adb",
+    args = ["--tradefed_args=-m,AdbPushPullTest"],
+    plan = "ets",
+)
+
 # Targets to run ETS in exclusive mode for less contention.
 ets_plan(
     name = "exclusive_ets_presubmit",
     plan = "presubmit",
     tags = ["exclusive"],
 )
+
 ets_plan(
     name = "exclusive_ets_boot",
     args = ["--tradefed_args=-m,BootTest"],
@@ -134,20 +141,28 @@ ets_plan(
     tags = ["exclusive"],
 )
 
+ets_plan(
+    name = "exclusive_ets_adb",
+    args = ["--tradefed_args=-m,AdbPushPullTest"],
+    plan = "ets",
+    tags = ["exclusive"],
+)
 
 test_suite(
     name = "presubmit",
     tests = [
-        ":ets_presubmit_api_37",
+        ":ets_adb_api_24",
         ":ets_boot_api_36",
+        ":ets_presubmit_api_37",
     ],
 )
 
 test_suite(
     name = "exclusive_presubmit",
     tests = [
-        ":exclusive_ets_presubmit_api_37",
+        ":exclusive_ets_adb_api_24",
         ":exclusive_ets_boot_api_36",
+        ":exclusive_ets_presubmit_api_37",
     ],
 )
 
