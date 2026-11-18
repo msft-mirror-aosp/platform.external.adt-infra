@@ -151,12 +151,26 @@ ets_plan(
 test_suite(
     name = "presubmit",
     tests = [
+        # gRPC calls are not yet working on api 24/25.
         ":ets_adb_api_24",
+        ":ets_adb_api_25",
+        ":ets_boot_api_26",
+        ":ets_boot_api_28",
+        ":ets_boot_api_29",
+        ":ets_boot_api_30",
+        ":ets_boot_api_31",
+        ":ets_boot_api_32",
+        ":ets_boot_api_33",
+        ":ets_boot_api_34",
+        ":ets_boot_api_35",
         ":ets_boot_api_36",
         ":ets_presubmit_api_37",
     ],
 )
 
+# Exlcusive presubmit is used on Mac, where it runs on a single machine and
+# should not run anything else at the same time. As it is more constrained,
+# we run it on fewer targets.
 test_suite(
     name = "exclusive_presubmit",
     tests = [
@@ -166,9 +180,6 @@ test_suite(
     ],
 )
 
-# Currently there are no tests specific for the postsubmit. This alias exists so
-# the build can run two different targets based on the environment, as they are
-# expected to deviate in the future.
 test_suite(
     name = "postsubmit",
     tests = [
@@ -179,6 +190,16 @@ test_suite(
 test_suite(
     name = "exclusive_postsubmit",
     tests = [
+        ":exclusive_ets_adb_api_25",
+        ":exclusive_ets_boot_api_26",
+        ":exclusive_ets_boot_api_28",
+        ":exclusive_ets_boot_api_29",
+        ":exclusive_ets_boot_api_30",
+        ":exclusive_ets_boot_api_31",
+        ":exclusive_ets_boot_api_32",
+        ":exclusive_ets_boot_api_33",
+        ":exclusive_ets_boot_api_34",
+        ":exclusive_ets_boot_api_35",
         ":exclusive_presubmit",
     ],
 )
