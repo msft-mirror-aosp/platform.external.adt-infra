@@ -1,0 +1,17 @@
+"""Test sequencer config agents."""
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "agents",
+    srcs = [
+        "adb.py",
+        "android_home.py",
+        "goldfish.py",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@test_seq//test_seq/proto:adb_pb2",
+        "@test_seq//test_seq/proto:test_sequencer_pb2",
+    ],
+)

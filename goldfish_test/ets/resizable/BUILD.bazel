@@ -1,0 +1,104 @@
+load("//ets:ets.bzl", "ets_host_test", "ets_pkg", "ets_plan")
+load("//sequence:api_level.bzl", "DEFAULT_API_LEVEL", "sysimg_repo_for_api")
+
+ets_pkg(
+    name = "pkg",
+    srcs = [
+        ":resizable_display_test_config",
+    ],
+)
+
+ets_host_test(
+    name = "resizable_display_test",
+    srcs = ["ResizableDisplayTest.kt"],
+    class_name = "com.android.tools.e2etests.resizable.ResizableDisplayTest",
+    description = "Host test verifying resizable AVD display mode changes, fold/unfold in FOLDABLE mode, and display mode restore across runtime snapshot load and warm-boot relaunch",
+    deps = [
+        "//deps/proto:aemu_java_grpc",
+        "//deps/proto:aemu_java_proto",
+        "//ets/java/com/android/tools/e2etests/grpc:host_grpc_lib",
+        "//testlib/java/com/android/tools/testlib/emu:discovery",
+        "@grpc-java//api",
+        "@grpc-java//context",
+        "@grpc-java//protobuf",
+        "@grpc-java//stub",
+        "@maven//:junit_junit",
+        "@protobuf//:protobuf_java",
+        "@protobuf//:protobuf_java_util",
+        "@tradefed//:tradefed_jars",
+    ],
+)
+
+# The Android Studio "Resizable (Experimental)" device: display 0 with 4 modes (PHONE, FOLDABLE,
+# TABLET, DESKTOP) and a 1080x2092 outer display the FOLDABLE mode folds to. No spaces: Bazel
+# tokenizes `args` on whitespace.
+_RESIZABLE_AVD_INI = ",".join([
+    "hw.device.manufacturer=Generic",
+    "hw.device.name=resizable",
+    "hw.lcd.width=1080",
+    "hw.lcd.height=2400",
+    "hw.lcd.density=420",
+    "hw.resizable.configs=phone-0-1080-2400-420,foldable-1-2208-1840-420,tablet-2-1920-1200-240,desktop-3-1920-1080-160",
+    "hw.displayRegion.0.1.xOffset=0",
+    "hw.displayRegion.0.1.yOffset=0",
+    "hw.displayRegion.0.1.width=1080",
+    "hw.displayRegion.0.1.height=2092",
+    "hw.sensor.hinge=yes",
+    "hw.sensor.hinge.count=1",
+    "hw.sensor.hinge.type=1",
+    "hw.sensor.hinge.sub_type=1",
+    "hw.sensor.hinge.ranges=0-180",
+    "hw.sensor.hinge.defaults=180",
+    "hw.sensor.hinge.areas=1080-0-0-1840",
+    "hw.sensor.posture_list=1,2,3",
+    "hw.sensor.hinge_angles_posture_definitions=0-30,30-150,150-180",
+    "hw.initialOrientation=portrait",
+    "hw.keyboard=yes",
+    "hw.keyboard.lid=yes",
+])
+
+_RESIZABLE_ARGS = [
+    "--avd_ini",
+    _RESIZABLE_AVD_INI,
+    "--display_dir",
+    "$(rlocationpath @local//tools/emulator/testlib/display:ffmpeg_files)",
+    # cold_boot: mode changes, fold/unfold, runtime snapshot save/load; the shutdown saves
+    # default_boot in DESKTOP mode. load_1: the warm boot must come back in DESKTOP mode.
+    "--snapshot_relaunch_rounds",
+    "1",
+    "--tradefed_args=-m,ResizableDisplayTest",
+]
+
+_RESIZABLE_DATA = [
+    "@local//tools/emulator/testlib/display:ffmpeg_files",
+]
+
+# :resizable boots the default API level (and :resizable_api_<N> a fixed one, see
+# //sequence:api_level.bzl); :external_resizable runs against an already-running resizable AVD.
+ets_plan(
+    name = "resizable",
+    args = _RESIZABLE_ARGS,
+    data = _RESIZABLE_DATA,
+    plan = "ets",
+)
+
+# API 34-36 run the legacy goldfish_pipe GPU path (trampoline.force_version=10), API 37 virtio-gpu.
+RESIZABLE_API_LEVELS = [
+    34,
+    35,
+    36,
+    37,
+]
+
+test_suite(
+    name = "resizable_api_34_to_37",
+    tags = ["manual"],
+    tests = [":resizable_api_%d" % api for api in RESIZABLE_API_LEVELS],
+)
+
+# The system image :resizable boots on gLinux; also built to fetch it on Windows.
+alias(
+    name = "system_image",
+    actual = "@%s//:all_files" % sysimg_repo_for_api(DEFAULT_API_LEVEL, "x86_64"),
+    tags = ["manual"],
+)

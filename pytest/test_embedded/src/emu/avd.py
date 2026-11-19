@@ -549,6 +549,9 @@ class AvdWriter:
 
         self.writer.write_template(f"{device_name}.ini", avd, f"{name}.ini")
         self._write_config_ini(name, device_name, avd, custom_cfg)
+        env_ini = f"{device_name}.avd/environment.ini"
+        if env_ini in self.writer.env.list_templates():
+            self.writer.write_template(env_ini, avd, f"{name}.avd/environment.ini")
         return AvdConfig(self.avd_home / f"{name}.ini")
 
     def create_from_config(self, config: dict[str, str]) -> AvdConfig:

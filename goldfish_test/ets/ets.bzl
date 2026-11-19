@@ -68,6 +68,7 @@ def _ets_sequence(name, config, args = [], data = [], tags = []):
         deps = [
             "//sequence:agent_common",
             "//sequence:config",
+            "//sequence/agent:agents",
             "@test_seq//test_seq/proto:test_sequencer_pb2",
         ],
     )
@@ -236,23 +237,15 @@ def ets_plan(name, plan, args = [], data = [], tags = [], generate_api_targets =
         plan,
         "--memtest_vulkan_dir",
         "$(rlocationpath @memtest_vulkan//:BUILD.bazel)",
-    ] + vulkan_args + select({
-        "@platforms//os:linux": [
-            "--angle_traces_dir",
-            "$(rlocationpath @angle_traces//:BUILD.bazel)",
-        ],
-        "@platforms//os:macos": [],
-    }) + args
-    plan_data = data + [
+        "--angle_traces_dir",
+        "$(rlocationpath @angle_traces//:BUILD.bazel)",
+    ] + vulkan_args + args
+    plan_data = data + vulkan_data + [
         "@memtest_vulkan//:BUILD.bazel",
         "@memtest_vulkan//:all_files",
-    ] + vulkan_data + select({
-        "@platforms//os:linux": [
-            "@angle_traces//:BUILD.bazel",
-            "@angle_traces//:all_files",
-        ],
-        "@platforms//os:macos": [],
-    })
+        "@angle_traces//:BUILD.bazel",
+        "@angle_traces//:all_files",
+    ]
     ets_boot_emulator(
         name = name,
         args = plan_args,
@@ -366,6 +359,8 @@ def ets_device_test(
         manifest_extra = "",
         extra_apks = None,
         pull_files = False,
+        assets = None,
+        assets_dir = None,
         **kwargs):
     """Creates an ETS Device Test.
 
@@ -384,6 +379,8 @@ def ets_device_test(
         manifest_extra: Extra context to put in the manifest tag of the manifest.
         extra_apks: Optional list of extra apks to install for the test.
         pull_files: If true, pull all test output files from the device.
+        assets: Optional list of asset files to package into the android_binary.
+        assets_dir: Optional directory prefix stripped from assets in the android_binary.
         **kwargs: Additional arguments to pass to the kt_android_library target.
     """
     kt_android_library(
@@ -416,6 +413,8 @@ def ets_device_test(
     android_binary(
         name = name,
         testonly = 1,
+        assets = assets,
+        assets_dir = assets_dir,
         custom_package = package,
         manifest = manifest_file,
         manifest_values = {
@@ -489,6 +488,7 @@ def ets_host_test(name, srcs, class_name, description = "", extra_apks = None, *
         visibility = [
             "//ets/foldable:__pkg__",
             "//ets/java/com/android/tools/e2etests:__pkg__",
+            "//ets/resizable:__pkg__",
             "//ets/snapshot:__pkg__",
             "//ets/ui:__pkg__",
         ],

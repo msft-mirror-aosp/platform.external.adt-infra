@@ -8,6 +8,7 @@ import time
 
 from sequence import agent_common
 from sequence import config
+from sequence.agent import adb
 from test_seq.proto import test_sequencer_pb2
 from python.runfiles import Runfiles
 
@@ -88,7 +89,7 @@ def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
         # you MUST use ets-verifier (Tradefed / ets_verifier_config.py) instead of verifier_config.py,
         # as Tradefed natively supervises adb disconnection and reconnection across reboots.
         agents.append(
-            agent_common.adb(
+            adb.base(
                 ns,
                 [
                     "shell",

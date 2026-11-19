@@ -4,7 +4,6 @@ import argparse
 import os
 import re
 
-from test_seq.proto import adb_pb2
 from test_seq.proto import android_home_pb2
 from test_seq.proto import avd_pb2
 from test_seq.proto import crashreport_pb2
@@ -15,35 +14,6 @@ from test_seq.proto import test_sequencer_pb2
 from test_seq.proto import tradefed_pb2
 
 _adb_counter = 0
-
-
-def adb(
-    ns: argparse.Namespace,
-    args: list[str],
-    timeout_seconds=60,
-    run_dir="",
-    goldfish_id="goldfish",
-) -> test_sequencer_pb2.AgentConfig:
-    global _adb_counter
-    _adb_counter += 1
-    return test_sequencer_pb2.AgentConfig(
-        id=f"adb-{_adb_counter}",
-        adb=adb_pb2.ADB(
-            args=args,
-            run_dir=run_dir,
-            timeout_seconds=timeout_seconds,
-        ),
-        imports=[
-            test_sequencer_pb2.Import(
-                id="android_home",
-                src="android_home",
-            ),
-            test_sequencer_pb2.Import(
-                id=goldfish_id,
-                src="serial_number",
-            ),
-        ],
-    )
 
 
 def android_home(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
@@ -231,7 +201,7 @@ def ets(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
                 ]
             )
     if ns.display_dir:
-        for ui_mod in (*_UI_TEST_MODULES, "SnapshotRotationTest"):
+        for ui_mod in (*_UI_TEST_MODULES, "ResizableDisplayTest", "SnapshotRotationTest"):
             ac.tradefed.args.extend(
                 [
                     "--module-arg",
@@ -329,6 +299,9 @@ def ets_snapshot(ns: argparse.Namespace) -> test_sequencer_pb2.AgentConfig:
             "--suite-name",
             "ETS_SNAPSHOT",
             "--module-arg=SnapshotTest:set-option:booted_from_snapshot:true",
+            # Not about snapshots; covered by the cold boot pass.
+            "--exclude-filter",
+            "AngleTracesTest",
         ]
         + args[-1:]
     )
@@ -346,6 +319,7 @@ _SNAPSHOT_UI_TEST_MODULES = (
     "SnapshotRotationTest",
     "SnapshotVersionTest",
     "NamedSnapshotTest",
+    "ResizableDisplayTest",
     "WebGlAquariumUiTest",
     "MapsUiTest",
 )
@@ -404,6 +378,8 @@ def ets_load_phase(
             f"ETS_LOAD_{round}",
             # Not about snapshots; covered by the cold boot pass.
             "--exclude-filter",
+            "AngleTracesTest",
+            "--exclude-filter",
             "DeviceHubUiTest",
         ]
         + _snapshot_phase_args(f"load_{round}"),
@@ -453,7 +429,7 @@ def goldfish(
     if port:
         args.extend(["-port", str(port)])
     if getattr(ns, "no_window", False) or not getattr(ns, "window", False):
-        args.append("-qt-hide-window")
+        args.append("-no-window")
     if not getattr(ns, "is_prebuilt_emulator", False):
         args.append("-not-in-bazel")
     args.extend(_split_args(getattr(ns, "emulator_args", "")))

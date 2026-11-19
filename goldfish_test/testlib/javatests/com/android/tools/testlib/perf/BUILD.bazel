@@ -1,0 +1,25 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_test")
+
+kt_jvm_test(
+    name = "perf_parsers_test",
+    size = "small",
+    srcs = ["PerfParsersTest.kt"],
+    test_class = "com.android.tools.testlib.perf.PerfParsersTest",
+    deps = [
+        "//testlib/java/com/android/tools/testlib/perf",
+        "@bazel_tools//tools/jdk:TestRunner",
+        "@maven//:com_github_oshi_oshi_core",
+    ],
+)
+
+kt_jvm_test(
+    name = "host_footprint_test",
+    size = "small",
+    srcs = ["HostFootprintTest.kt"],
+    test_class = "com.android.tools.testlib.perf.HostFootprintTest",
+    deps = [
+        "//testlib/java/com/android/tools/testlib/perf",
+        "@bazel_tools//tools/jdk:TestRunner",
+        "@maven//:com_github_oshi_oshi_core",
+    ],
+)
