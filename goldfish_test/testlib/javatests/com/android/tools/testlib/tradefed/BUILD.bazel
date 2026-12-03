@@ -1,0 +1,14 @@
+load("@rules_java//java:java_test.bzl", "java_test")
+
+java_test(
+    name = "device_build_info_collector_test",
+    size = "small",
+    srcs = ["DeviceBuildInfoCollectorTest.java"],
+    test_class = "com.android.tools.testlib.tradefed.DeviceBuildInfoCollectorTest",
+    deps = [
+        "//testlib/java/com/android/tools/testlib/tradefed:device_build_info_collector",
+        "//testlib/java/com/android/tools/testlib/tradefed:xml_reporter",
+        "@maven//:junit_junit",
+        "@tradefed//:tradefed_test_jars",
+    ],
+)

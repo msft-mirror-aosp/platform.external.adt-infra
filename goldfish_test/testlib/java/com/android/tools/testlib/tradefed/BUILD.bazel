@@ -1,7 +1,18 @@
 load("@rules_java//java:java_library.bzl", "java_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 
-package(default_visibility = ["//ets/java/com/android/tools/e2etests:__pkg__"])
+package(default_visibility = [
+    "//ets/java/com/android/tools/e2etests:__pkg__",
+    "//testlib/javatests/com/android/tools/testlib/tradefed:__pkg__",
+])
+
+java_library(
+    name = "device_build_info_collector",
+    srcs = ["DeviceBuildInfoCollector.java"],
+    deps = [
+        "@tradefed//:tradefed_jars",
+    ],
+)
 
 java_library(
     name = "emulator_test_suite",
