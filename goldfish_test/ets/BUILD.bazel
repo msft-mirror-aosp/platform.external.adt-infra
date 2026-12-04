@@ -31,6 +31,7 @@ pkg_files(
     testonly = True,
     srcs = [
         "//ets/foldable:pkg",
+        "//ets/java/com/android/tools/e2etests/angletraces:pkg",
         "//ets/java/com/android/tools/e2etests/audio:pkg",
         "//ets/java/com/android/tools/e2etests/avd:pkg",
         "//ets/java/com/android/tools/e2etests/battery:pkg",
@@ -42,9 +43,13 @@ pkg_files(
         "//ets/java/com/android/tools/e2etests/display:pkg",
         "//ets/java/com/android/tools/e2etests/events:pkg",
         "//ets/java/com/android/tools/e2etests/files:pkg",
+        "//ets/java/com/android/tools/e2etests/graphics:pkg",
         "//ets/java/com/android/tools/e2etests/input:pkg",
+        "//ets/java/com/android/tools/e2etests/input/legacy:pkg",
+        "//ets/java/com/android/tools/e2etests/memtestvulkan:pkg",
         "//ets/java/com/android/tools/e2etests/netsim:pkg",
         "//ets/java/com/android/tools/e2etests/recording:pkg",
+        "//ets/java/com/android/tools/e2etests/resizable:pkg",
         "//ets/java/com/android/tools/e2etests/sensors:pkg",
         "//ets/java/com/android/tools/e2etests/sms:pkg",
         "//ets/java/com/android/tools/e2etests/snapshot:pkg",
@@ -102,17 +107,57 @@ ets_plan(
     plan = "ets",
 )
 
+# AngleTracesTest only runs in Linux presubmits (the prebuilt APK is x86_64 and
+# the golden images were captured on Linux with -gpu lavapipe).
+_PRESUBMIT_ARGS = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [
+        "--tradefed_args=--exclude-filter,AngleTracesTest",
+    ],
+})
+
 # Runs the presubmit ETS plan.
 ets_plan(
-    name = "presubmit",
+    name = "ets_presubmit",
+    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
 )
 
-# Runs the presubmit ETS plan in exclusive mode for less contention.
 ets_plan(
-    name = "exclusive_presubmit",
+    name = "ets_boot",
+    args = ["--tradefed_args=-m,BootTest"],
+    plan = "ets",
+)
+
+# Targets to run ETS in exclusive mode for less contention.
+ets_plan(
+    name = "exclusive_ets_presubmit",
+    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
     tags = ["exclusive"],
+)
+ets_plan(
+    name = "exclusive_ets_boot",
+    args = ["--tradefed_args=-m,BootTest"],
+    plan = "ets",
+    tags = ["exclusive"],
+)
+
+
+test_suite(
+    name = "presubmit",
+    tests = [
+        ":ets_presubmit_api_37",
+        ":ets_boot_api_36",
+    ],
+)
+
+test_suite(
+    name = "exclusive_presubmit",
+    tests = [
+        ":exclusive_ets_presubmit_api_37",
+        ":exclusive_ets_boot_api_36",
+    ],
 )
 
 # Currently there are no tests specific for the postsubmit. This alias exists so

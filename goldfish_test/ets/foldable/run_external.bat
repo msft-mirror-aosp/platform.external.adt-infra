@@ -10,6 +10,7 @@ set "SCRIPT_DIR=%~dp0"
 for %%I in ("%SCRIPT_DIR%..\..\..\..\..") do set "REPO_ROOT=%%~fI"
 
 set "BAZEL=%REPO_ROOT%\prebuilts\bazel\windows-x86_64\bazel.exe"
+set "HUB_ZIP=%REPO_ROOT%\prebuilts\android-emulator-build\common\android-device-hub\win32-x64\device-hub_pack_win32_x64.zip"
 
 set "ETS_BAZEL_FLAGS="
 set "ETS_BUSYBOX_SH="
@@ -43,16 +44,22 @@ set "ETS_ZIP=%ETS_ZIP:/=\%"
 
 if defined ETS_WORK_DIR (set "WORK_DIR=%ETS_WORK_DIR%") else set "WORK_DIR=%TEMP%\ets_foldable_%RANDOM%"
 if not exist "%WORK_DIR%\ets" mkdir "%WORK_DIR%\ets"
+if not exist "%WORK_DIR%\hub" mkdir "%WORK_DIR%\hub"
 
-echo Extracting %ETS_ZIP% into %WORK_DIR%
+echo Extracting %ETS_ZIP% and the device hub into %WORK_DIR%
 powershell -NoProfile -Command "Expand-Archive -Path '%ETS_ZIP%' -DestinationPath '%WORK_DIR%\ets' -Force"
+powershell -NoProfile -Command "Expand-Archive -Path '%HUB_ZIP%' -DestinationPath '%WORK_DIR%\hub' -Force"
 
+set "HUB_EXE=%WORK_DIR%\hub\android_device_hub.exe"
+set "HUB_EXE=!HUB_EXE:\=/!"
+set "HUB_EXE=!HUB_EXE::=\:!"
 set "DISPLAY_DIR=%REPO_ROOT%\tools\emulator\testlib\display"
 set "DISPLAY_DIR=!DISPLAY_DIR:\=/!"
 set "DISPLAY_DIR=!DISPLAY_DIR::=\:!"
 
 call "%WORK_DIR%\ets\android-ets\tools\ets-tradefed.bat" run commandAndExit ets ^
   -m FoldableDisplayTest ^
+  --module-arg "FoldableDisplayTest:set-option:device_hub_path:!HUB_EXE!" ^
   --module-arg "FoldableDisplayTest:set-option:display_dir:!DISPLAY_DIR!" ^
   %*
 

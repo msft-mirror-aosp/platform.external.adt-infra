@@ -1,4 +1,4 @@
-load("//ets:ets.bzl", "ets_host_test", "ets_pkg")
+load("//ets:ets.bzl", "ets_host_test", "ets_pkg", "ets_plan")
 
 ets_pkg(
     name = "pkg",
@@ -13,4 +13,20 @@ ets_host_test(
     deps = [
         "@tradefed//:tradefed_jars",
     ],
+)
+
+ets_plan(
+    name = "vulkan",
+    args = [
+        "--tradefed_args=-m,VulkanAppTest",
+    ],
+    plan = "ets",
+)
+
+ets_plan(
+    name = "vulkan_smoke",
+    args = [
+        "--tradefed_args=--include-filter,VulkanAppTest com.android.tools.e2etests.vulkan.VulkanAppTest#vulkanLegacyApiGating,--include-filter,VulkanAppTest com.android.tools.e2etests.vulkan.VulkanAppTest#testRunHelloVk",
+    ],
+    plan = "ets",
 )

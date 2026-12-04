@@ -30,6 +30,7 @@ object GrpcChannel {
       grpcPort.toInt(),
       InsecureChannelCredentials.create(),
     )
+    .maxInboundMessageSize(64 * 1024 * 1024)
     .build()
   }
 }

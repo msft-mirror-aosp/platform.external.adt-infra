@@ -111,10 +111,12 @@ class AdbEmuSnapshotTest : BaseHostJUnit4Test() {
     setMarker("before_$name")
 
     assertOk("save", emuSnapshot("save", name))
-    Assert.assertTrue("${snapshotDir(name)}/version.txt missing", snapshotDir(name).resolve("version.txt").isFile)
+    val dir = snapshotDir(name)
+    Assert.assertTrue("$dir/version.txt missing", dir.resolve("version.txt").isFile)
     Assert.assertTrue(
-      "${snapshotDir(name)}/renderer missing or empty",
-      snapshotDir(name).resolve("renderer").list()?.isNotEmpty() == true,
+      "$dir/renderer (or gfxstream_render.bin) missing or empty",
+      dir.resolve("renderer").list()?.isNotEmpty() == true ||
+        dir.resolve("gfxstream_render.bin").isFile,
     )
     Assert.assertTrue("'$name' missing from list: ${listedSnapshots()}", name in listedSnapshots())
 

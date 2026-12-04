@@ -1,3 +1,4 @@
+load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
 load("//ets:ets.bzl", "ets_device_test", "ets_pkg")
 
 ets_pkg(
@@ -8,13 +9,26 @@ ets_pkg(
     ],
 )
 
+kt_android_library(
+    name = "input_test_support",
+    testonly = True,
+    srcs = [
+        "EvDevConstants.kt",
+        "EventObserver.kt",
+        "InputTestActivity.kt",
+    ],
+    visibility = ["//ets/java/com/android/tools/e2etests/input/legacy:__pkg__"],
+    deps = [
+        "//ets/java/com/android/tools/e2etests/grpc:grpc_lib",
+        "@maven//:androidx_test_runner",
+        "@tradefed//:tradefed_jars",
+    ],
+)
+
 ets_device_test(
     name = "InputTest",
     srcs = [
         "AndroidInputTest.kt",
-        "EvDevConstants.kt",
-        "EventObserver.kt",
-        "InputTestActivity.kt",
         "KeyboardInputTest.kt",
         "MouseInputTest.kt",
         "PenInputTest.kt",
@@ -33,6 +47,7 @@ ets_device_test(
     """,
     package = "com.android.tools.e2etests.input",
     deps = [
+        ":input_test_support",
         "//deps/proto:aemu_java_grpc_lite",
         "//ets/java/com/android/tools/e2etests/grpc:grpc_lib",
         "@maven//:androidx_test_core",
@@ -41,4 +56,3 @@ ets_device_test(
         "@tradefed//:tradefed_jars",
     ],
 )
-

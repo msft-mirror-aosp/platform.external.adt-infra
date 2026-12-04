@@ -43,6 +43,12 @@ public class VulkanAppTest : BaseHostJUnit4Test() {
     uninstallAfter: Boolean = true,
     screenshotTag: String = appKey,
   ) {
+    val apiLevel = getDevice().apiLevel
+    Assume.assumeTrue(
+      "Skipping $appKey on API $apiLevel: Vulkan on goldfish_gpu requires API >= 31",
+      apiLevel >= 31,
+    )
+
     val apkPath = mApkPaths[appKey]
     Assert.assertTrue(
       "APK path for '$appKey' was not provided via --module-arg VulkanAppTest:set-option:apk_paths:$appKey=<path>",
@@ -319,7 +325,47 @@ public class VulkanAppTest : BaseHostJUnit4Test() {
   @Test
   fun vulkanLavapipe() {
     Assume.assumeTrue(mUsingLavapipe)
+    val apiLevel = getDevice().apiLevel
+    Assume.assumeTrue(
+      "Skipping vulkanLavapipe on API $apiLevel: Vulkan on goldfish_gpu requires API >= 31",
+      apiLevel >= 31,
+    )
     val stdout = getDevice().executeShellCommand("cmd gpu vkjson")
     Assert.assertTrue(stdout.contains("llvmpipe"))
+  }
+
+  @Test
+  fun vulkanLegacyApiGating() {
+    val apiLevel = getDevice().apiLevel
+    val hwVulkan = getDevice().executeShellCommand("getprop ro.hardware.vulkan").trim()
+    if (apiLevel >= 31) {
+      val features = getDevice().executeShellCommand("pm list features")
+      Assert.assertEquals(
+        "Expected ro.hardware.vulkan=ranchu on API $apiLevel",
+        "ranchu",
+        hwVulkan,
+      )
+      Assert.assertTrue(
+        "Expected android.hardware.vulkan.version feature on API $apiLevel, got:\n$features",
+        features.contains("feature:android.hardware.vulkan.version"),
+      )
+      Assert.assertTrue(
+        "Expected android.hardware.vulkan.level feature on API $apiLevel, got:\n$features",
+        features.contains("feature:android.hardware.vulkan.level"),
+      )
+      if (mUsingLavapipe) {
+        val vkjson = getDevice().executeShellCommand("cmd gpu vkjson")
+        Assert.assertTrue(
+          "Expected llvmpipe in 'cmd gpu vkjson' on API $apiLevel, got:\n$vkjson",
+          vkjson.contains("llvmpipe"),
+        )
+      }
+    } else {
+      Assert.assertEquals(
+        "Expected ro.hardware.vulkan to be unset on API $apiLevel (Vulkan is gated to API >= 31)",
+        "",
+        hwVulkan,
+      )
+    }
   }
 }

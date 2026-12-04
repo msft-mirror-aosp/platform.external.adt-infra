@@ -1,0 +1,28 @@
+load("//ets:ets.bzl", "ets_host_test", "ets_pkg", "ets_plan")
+
+ets_pkg(
+    name = "pkg",
+    srcs = [":memtest_vulkan_test_config"],
+)
+
+ets_host_test(
+    name = "memtest_vulkan_test",
+    srcs = ["MemtestVulkanTest.kt"],
+    class_name = "com.android.tools.e2etests.memtestvulkan.MemtestVulkanTest",
+    description = "Host test running GpuZelenograd memtest_vulkan on the device for 60 seconds",
+    deps = [
+        "@tradefed//:tradefed_jars",
+    ],
+)
+
+# Boots an emulator and runs only MemtestVulkanTest using the external @memtest_vulkan archive:
+#   bazel test @goldfish_test//ets/java/com/android/tools/e2etests/memtestvulkan:memtest_vulkan
+# :external_memtest_vulkan runs it on an already running emulator instead.
+ets_plan(
+    name = "memtest_vulkan",
+    args = [
+        "--tradefed_args=--include-filter,MemtestVulkanTest",
+    ],
+    generate_api_targets = False,
+    plan = "ets",
+)

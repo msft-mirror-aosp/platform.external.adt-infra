@@ -14,6 +14,7 @@
 import argparse
 import logging
 import platform
+import re
 import sys
 
 import psutil
@@ -89,13 +90,57 @@ def kill_process_tree(process: psutil.Process) -> None:
     safe_kill(process)
 
 
+DEFAULT_PROCESS_NAMES = (
+    "emulator,emulator64-crash-service,qemu-system,netsim,netsimd,netsimdx"
+)
+
+# Names that match as a prefix of the executable basename
+# (qemu-system-x86_64, qemu-system-aarch64, qemu-system-x86_64-headless, ...).
+PREFIX_PROCESS_NAMES = ("qemu-system",)
+
+
+def process_name_matches(name: str, emulator_process_names) -> bool:
+    """Checks if an executable name is one of the configured emulator names.
+
+    The comparison is on the exact basename (a trailing ``.exe`` is ignored),
+    so unrelated processes such as ``x-terminal-emulator`` or
+    ``emulator-helper`` never match. ``qemu-system`` matches as a prefix.
+
+    Args:
+        name (str): The process/executable name as reported by psutil.
+        emulator_process_names: Comma separated string or iterable of names.
+
+    Returns:
+        bool: True if the name is an emulator (or related) process name.
+    """
+    if isinstance(emulator_process_names, str):
+        emulator_process_names = emulator_process_names.split(",")
+    wanted = [x.strip() for x in emulator_process_names if x and x.strip()]
+    # psutil reports basenames, but be defensive about full (win/posix) paths.
+    base = re.split(r"[\\/]", (name or "").strip())[-1]
+    if base.lower().endswith(".exe"):
+        base = base[: -len(".exe")]
+    if not base:
+        return False
+    for candidate in wanted:
+        if candidate.lower().endswith(".exe"):
+            candidate = candidate[: -len(".exe")]
+        if base == candidate:
+            return True
+        if candidate in PREFIX_PROCESS_NAMES and base.startswith(candidate):
+            return True
+    return False
+
+
 def is_emulator_process(
     process: psutil.Process,
-    emulator_process_names="emulator,qemu-system,netsim,netsimd,netsimdx",
+    emulator_process_names=DEFAULT_PROCESS_NAMES,
 ) -> bool:
     """Checks if the given process is an emulator (or related) process
 
-    This includes: emulator, qemu-system.*, netsim, netsimd
+    This includes: emulator, qemu-system-*, netsim, netsimd, netsimdx.
+    Only exact executable basenames match (see process_name_matches), so a
+    developer's ``x-terminal-emulator`` is left alone.
 
     Args:
         process (psutil.Process): The process to check
@@ -103,11 +148,10 @@ def is_emulator_process(
     Returns:
         bool: True if this is an emulator related process
     """
-    emulator_process_names = [x.strip() for x in emulator_process_names.split(",")]
     try:
         name = process.name()
         logging.debug("Checking %s in %s", name, emulator_process_names)
-        return any(p in name for p in emulator_process_names)
+        return process_name_matches(name, emulator_process_names)
     except psutil.NoSuchProcess:
         logging.warning("Process %s disappeared", process)
 
@@ -144,7 +188,7 @@ def kill_all_emulators(process_names):
         process_set = [
             process
             for process in psutil.process_iter(["pid", "name"])
-            if is_emulator_process(process)
+            if is_emulator_process(process, process_names)
         ]
         attempts = attempts - 1
 
@@ -180,8 +224,9 @@ def main():
     parser.add_argument(
         "-p",
         "--process_names",
-        default="emulator, qemu-system, netsim, netsimd",
-        help="Names of processes that should be killed",
+        default=DEFAULT_PROCESS_NAMES,
+        help="Comma separated executable names that should be killed "
+        "(exact basename match, qemu-system matches as a prefix)",
     )
 
     args = parser.parse_args()

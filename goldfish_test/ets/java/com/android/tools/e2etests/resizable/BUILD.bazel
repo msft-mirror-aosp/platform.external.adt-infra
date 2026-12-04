@@ -1,0 +1,55 @@
+load("//ets:ets.bzl", "ets_device_test", "ets_pkg", "ets_plan")
+
+ets_pkg(
+    name = "pkg",
+    srcs = [
+        ":ResizableTest.apk",
+        ":ResizableTest_config",
+    ],
+)
+
+ets_device_test(
+    name = "ResizableTest",
+    srcs = ["ResizableTest.kt"],
+    description = "End-to-end tests verifying resizable AVD display mode transitions via getScreenshot and streamScreenshot",
+    extra_apks = ["app-debug.apk"],
+    manifest_extra = """
+    <queries>
+        <package android:name="com.google.AnimateBox" />
+    </queries>
+    """,
+    package = "com.android.tools.e2etests.resizable",
+    deps = [
+        "//deps/proto:aemu_java_grpc_lite",
+        "//deps/proto:aemu_java_proto_lite",
+        "//ets/java/com/android/tools/e2etests/animatebox:animate_box",
+        "//ets/java/com/android/tools/e2etests/grpc:grpc_lib",
+        "//testlib/java/com/android/tools/testlib/emu:adb",
+        "//testlib/java/com/android/tools/testlib/emu:eventually",
+        "@maven//:androidx_test_core",
+        "@maven//:androidx_test_runner",
+        "@maven//:com_google_testparameterinjector_test_parameter_injector",
+    ],
+)
+
+_RESIZABLE_AVD_INI = ",".join([
+    "hw.device.name=resizable",
+    "hw.lcd.width=1080",
+    "hw.lcd.height=2340",
+    "hw.lcd.density=420",
+    "hw.resizable.configs=phone-0-1080-2340-420,foldable-1-1768-2208-420,tablet-2-1920-1200-240,desktop-3-1920-1080-160",
+    "skin.name=1080x2340",
+    "skin.path=_no_skin",
+])
+
+# Boots a resizable emulator AVD and runs only ResizableTest:
+#   bazel test @goldfish_test//ets/java/com/android/tools/e2etests/resizable:resizable
+ets_plan(
+    name = "resizable",
+    args = [
+        "--avd_ini",
+        _RESIZABLE_AVD_INI,
+        "--tradefed_args=--include-filter,ResizableTest",
+    ],
+    plan = "ets",
+)
