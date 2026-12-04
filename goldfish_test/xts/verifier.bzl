@@ -135,6 +135,7 @@ def cts_verifier_tests(name, api_level = None):
             deps = [
                 "//sequence:agent_common",
                 "//sequence:config",
+                "//sequence/agent:agents",
                 "@test_seq//test_seq/proto:test_sequencer_pb2",
                 "@rules_python//python/runfiles",
             ],
@@ -465,6 +466,7 @@ def ets_verifier_test(name, module, api_level = None):
         deps = [
             "//sequence:agent_common",
             "//sequence:config",
+            "//sequence/agent:agents",
             "@test_seq//test_seq/proto:test_sequencer_pb2",
             "@rules_python//python/runfiles",
         ],

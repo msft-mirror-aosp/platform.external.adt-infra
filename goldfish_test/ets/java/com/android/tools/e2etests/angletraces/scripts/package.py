@@ -14,6 +14,7 @@ import zipfile
 SCRIPT_DIR = Path(__file__).resolve().parent
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 GCS_BUCKET_PREFIX = "gs://emu-next-bazel/angle_traces"
+REQUIRED_APK_ABIS = ("x86_64", "arm64-v8a")
 
 
 def find_repo_root() -> Path | None:
@@ -47,6 +48,23 @@ def read_png_size(path: str) -> tuple[int, int]:
     return struct.unpack(">II", header[16:24])
 
 
+def validate_apk_abis(
+    apk_path: str, required_abis: tuple[str, ...] = REQUIRED_APK_ABIS
+) -> None:
+    with zipfile.ZipFile(apk_path, "r") as zf:
+        names = set(zf.namelist())
+    missing_abis = [
+        abi
+        for abi in required_abis
+        if f"lib/{abi}/libangle_trace_tests__library.so" not in names
+    ]
+    if missing_abis:
+        raise ValueError(
+            f"{apk_path} is missing native libraries for ABI(s): "
+            f"{', '.join(missing_abis)}. Run prepare.py with both x64 and arm64."
+        )
+
+
 def sha256_of_file(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -69,9 +87,10 @@ def collect_archive_entries(
     if not isinstance(traces, list) or not traces:
         raise ValueError(f"{trace_list_path} must contain a non-empty list of traces.")
 
+    apk_path = os.path.join(prebuilts_dir, "angle_trace_tests-debug.apk")
     entries: list[tuple[str, str]] = [
         (
-            os.path.join(prebuilts_dir, "angle_trace_tests-debug.apk"),
+            apk_path,
             "prebuilts/angle_trace_tests-debug.apk",
         ),
         (
@@ -101,6 +120,8 @@ def collect_archive_entries(
             "AngleTracesTest with screenshot_output_dir first):\n  "
             + "\n  ".join(missing)
         )
+
+    validate_apk_abis(apk_path)
 
     for trace in traces:
         trace_json = os.path.join(

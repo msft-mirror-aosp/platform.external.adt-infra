@@ -1,0 +1,33 @@
+load("//ets:ets.bzl", "ets_host_test", "ets_pkg", "ets_plan")
+
+ets_pkg(
+    name = "pkg",
+    srcs = [":perf_benchmark_test_config"],
+)
+
+ets_host_test(
+    name = "perf_benchmark_test",
+    srcs = [
+        "PerfBenchmarkSupport.kt",
+        "PerfBenchmarkTest.kt",
+    ],
+    class_name = "com.android.tools.e2etests.perf.PerfBenchmarkTest",
+    description = "Host-driven emulator graphics performance benchmarks (3DMark, GFXBench, WebGL Aquarium) with footprint metrics",
+    deps = [
+        "//testlib/java/com/android/tools/testlib/cdp",
+        "//testlib/java/com/android/tools/testlib/emu:discovery",
+        "//testlib/java/com/android/tools/testlib/perf",
+        "@maven//:com_github_oshi_oshi_core",
+        "@maven//:com_google_code_gson_gson",
+        "@maven//:junit_junit",
+        "@tradefed//:tradefed_jars",
+    ],
+)
+
+ets_plan(
+    name = "perf",
+    args = [
+        "--tradefed_args=-m,PerfBenchmarkTest",
+    ],
+    plan = "ets",
+)

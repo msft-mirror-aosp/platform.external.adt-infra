@@ -36,7 +36,7 @@ Run from the root of the `qemu-next` checkout:
    `$WORK_DIR/golden/`:
 
    ```bash
-   bazel test --test_strategy=local --test_output=streamed \
+   bazel test --strategy=TestRunner=local --test_output=streamed \
      --test_arg=--angle_traces_dir="$WORK_DIR" \
      --test_arg=--emulator_args=-gpu,lavapipe \
      --test_arg=--skip_snapshot_relaunch \
@@ -64,6 +64,7 @@ Run from the root of the `qemu-next` checkout:
 ## Script Options
 
 - `prepare.py`, `package.py`: `--work-dir <dir>` (default: `$ANGLE_TRACES_WORK_DIR` or `$PWD`).
-- `prepare.py`: `--traces <trace>...`, `--depot-tools <dir>`, `--sync` (force `gclient sync`),
-  `--skip-build` (re-copy existing build outputs).
+- `prepare.py`: `--traces <trace>...`, `--target-cpu <cpu>...` (default: `x64 arm64`),
+  `--angle-revision <rev>`, `--depot-tools <dir>`, `--sync` (force `gclient sync`), `--skip-build`
+  (re-copy existing build outputs).
 - `package.py`: `-o` / `--output <zip_path>` (default: `<work-dir>/angle_traces.zip`).

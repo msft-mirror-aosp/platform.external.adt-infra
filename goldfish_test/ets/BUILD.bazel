@@ -48,6 +48,7 @@ pkg_files(
         "//ets/java/com/android/tools/e2etests/input/legacy:pkg",
         "//ets/java/com/android/tools/e2etests/memtestvulkan:pkg",
         "//ets/java/com/android/tools/e2etests/netsim:pkg",
+        "//ets/java/com/android/tools/e2etests/perf:pkg",
         "//ets/java/com/android/tools/e2etests/recording:pkg",
         "//ets/java/com/android/tools/e2etests/resizable:pkg",
         "//ets/java/com/android/tools/e2etests/sensors:pkg",
@@ -56,6 +57,7 @@ pkg_files(
         "//ets/java/com/android/tools/e2etests/telnet:pkg",
         "//ets/java/com/android/tools/e2etests/vulkan:pkg",
         "//ets/java/com/android/tools/e2etests/wifi:pkg",
+        "//ets/resizable:pkg",
         "//ets/snapshot:pkg",
         "//ets/ui:pkg",
         "@animation_app//file",
@@ -107,19 +109,9 @@ ets_plan(
     plan = "ets",
 )
 
-# AngleTracesTest only runs in Linux presubmits (the prebuilt APK is x86_64 and
-# the golden images were captured on Linux with -gpu lavapipe).
-_PRESUBMIT_ARGS = select({
-    "@platforms//os:linux": [],
-    "@platforms//os:macos": [
-        "--tradefed_args=--exclude-filter,AngleTracesTest",
-    ],
-})
-
 # Runs the presubmit ETS plan.
 ets_plan(
     name = "ets_presubmit",
-    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
 )
 
@@ -129,13 +121,19 @@ ets_plan(
     plan = "ets",
 )
 
+ets_plan(
+    name = "ets_adb",
+    args = ["--tradefed_args=-m,AdbPushPullTest"],
+    plan = "ets",
+)
+
 # Targets to run ETS in exclusive mode for less contention.
 ets_plan(
     name = "exclusive_ets_presubmit",
-    args = _PRESUBMIT_ARGS,
     plan = "presubmit",
     tags = ["exclusive"],
 )
+
 ets_plan(
     name = "exclusive_ets_boot",
     args = ["--tradefed_args=-m,BootTest"],
@@ -143,26 +141,45 @@ ets_plan(
     tags = ["exclusive"],
 )
 
+ets_plan(
+    name = "exclusive_ets_adb",
+    args = ["--tradefed_args=-m,AdbPushPullTest"],
+    plan = "ets",
+    tags = ["exclusive"],
+)
 
 test_suite(
     name = "presubmit",
     tests = [
-        ":ets_presubmit_api_37",
+        # gRPC calls are not yet working on api 24/25.
+        ":ets_adb_api_24",
+        ":ets_adb_api_25",
+        ":ets_boot_api_26",
+        ":ets_boot_api_28",
+        ":ets_boot_api_29",
+        ":ets_boot_api_30",
+        ":ets_boot_api_31",
+        ":ets_boot_api_32",
+        ":ets_boot_api_33",
+        ":ets_boot_api_34",
+        ":ets_boot_api_35",
         ":ets_boot_api_36",
+        ":ets_presubmit_api_37",
     ],
 )
 
+# Exlcusive presubmit is used on Mac, where it runs on a single machine and
+# should not run anything else at the same time. As it is more constrained,
+# we run it on fewer targets.
 test_suite(
     name = "exclusive_presubmit",
     tests = [
-        ":exclusive_ets_presubmit_api_37",
+        ":exclusive_ets_adb_api_24",
         ":exclusive_ets_boot_api_36",
+        ":exclusive_ets_presubmit_api_37",
     ],
 )
 
-# Currently there are no tests specific for the postsubmit. This alias exists so
-# the build can run two different targets based on the environment, as they are
-# expected to deviate in the future.
 test_suite(
     name = "postsubmit",
     tests = [
@@ -173,6 +190,16 @@ test_suite(
 test_suite(
     name = "exclusive_postsubmit",
     tests = [
+        ":exclusive_ets_adb_api_25",
+        ":exclusive_ets_boot_api_26",
+        ":exclusive_ets_boot_api_28",
+        ":exclusive_ets_boot_api_29",
+        ":exclusive_ets_boot_api_30",
+        ":exclusive_ets_boot_api_31",
+        ":exclusive_ets_boot_api_32",
+        ":exclusive_ets_boot_api_33",
+        ":exclusive_ets_boot_api_34",
+        ":exclusive_ets_boot_api_35",
         ":exclusive_presubmit",
     ],
 )

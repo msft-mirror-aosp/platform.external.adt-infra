@@ -21,6 +21,7 @@
                 "launch_flags": [
                     "-no-snapshot"
                 ],
+                "device.name": "AIG",
                 "api": "36",
                 "tag.id": "ai-glasses",
                 "avd.ini.displayname": "TestGlasses",

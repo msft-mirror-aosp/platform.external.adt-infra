@@ -1,5 +1,6 @@
 package com.android.tools.e2etests.ui
 
+import com.android.tools.testlib.cdp.Cdp
 import com.android.tradefed.config.Option
 import com.android.tradefed.log.LogUtil.CLog
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner

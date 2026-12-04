@@ -5,6 +5,7 @@ import os
 
 from sequence import agent_common
 from sequence import config
+from sequence.agent import adb
 from test_seq.proto import test_sequencer_pb2
 
 
@@ -38,10 +39,10 @@ def get_config(ns: argparse.Namespace) -> list[test_sequencer_pb2.AgentConfig]:
         agent_common.avd(ns),
         agent_common.junit_xml_result(ns),
         agent_common.goldfish_grpc(ns),
-        agent_common.adb(ns, ["wait-for-device"]),
+        adb.base(ns, ["wait-for-device"]),
         agent_common.ets_verifier(ns, ns.module),
         # Pull CTS Verifier results.
-        agent_common.adb(
+        adb.base(
             ns,
             ["pull", "/sdcard/verifierReports", "verifierReports"],
             run_dir=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"),
